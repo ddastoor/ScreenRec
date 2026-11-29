@@ -1,6 +1,6 @@
 {
   "name": "screenrec",
-  "version": "2.2.0",
+  "version": "2.2.1",
   "private": true,
   "description": "Simple natively compiled GTK3 screen recorder for Debian-based Linux distributions with X11/Wayland auto-detection and MP4 export",
   "type": "module",
