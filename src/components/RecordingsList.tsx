@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Download, Film, Play, Search, Trash2 } from 'lucide-react';
+import { Circle, Download, Film, Play, Search, Trash2 } from 'lucide-react';
 import type { RecordedClip } from '../types';
 import { formatBytes, formatDuration } from '../utils/recorderConfig';
 
@@ -63,33 +63,57 @@ export const RecordingsList: React.FC<RecordingsListProps> = ({
           </p>
         </div>
 
-        <div className="relative w-full sm:w-64">
-          <label htmlFor="search-recordings" className="sr-only">
-            Filter recordings by filename
-          </label>
-          <Search
-            className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            id="search-recordings"
-            type="search"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="Filter filenames..."
-            className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-2 focus:outline-slate-900"
-          />
+        <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto">
+          <div className="relative flex-1 sm:w-64">
+            <label htmlFor="search-recordings" className="sr-only">
+              Filter recordings by filename
+            </label>
+            <Search
+              className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              id="search-recordings"
+              type="search"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Filter filenames..."
+              className="w-full pl-9 pr-3 py-2 text-xs bg-white border border-slate-200 rounded-lg text-slate-900 focus:outline-2 focus:outline-slate-900"
+            />
+          </div>
+
+          <button
+            type="button"
+            data-testid="recordings-new-btn"
+            onClick={onGoToRecorder}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          >
+            <Circle className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+            <span>New Recording</span>
+          </button>
         </div>
       </div>
 
       {selectedClip && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
-            <span className="font-mono font-semibold text-slate-900">{selectedClip.filename}</span>
-            <span>
-              {formatDuration(selectedClip.durationSeconds)} · {formatBytes(selectedClip.sizeBytes)}{' '}
-              · {selectedClip.includeCursor ? 'Cursor Shown' : 'Cursor Hidden'}
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-slate-600">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-mono font-semibold text-slate-900">{selectedClip.filename}</span>
+              <span aria-hidden="true">·</span>
+              <span>
+                {formatDuration(selectedClip.durationSeconds)} · {formatBytes(selectedClip.sizeBytes)}{' '}
+                · {selectedClip.includeCursor ? 'Cursor Shown' : 'Cursor Hidden'}
+              </span>
+            </div>
+            <a
+              data-testid="recordings-save-active-btn"
+              href={selectedClip.url}
+              download={selectedClip.filename}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Save MP4</span>
+            </a>
           </div>
           <div className="bg-slate-950 rounded-lg overflow-hidden max-h-[380px] flex items-center justify-center">
             <video

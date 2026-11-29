@@ -149,6 +149,16 @@ test('Native C11 + GTK3 unit tests compile and pass', () => {
     encoding: 'utf-8',
   });
   assert.match(out, /\[OK\] All native C11 core unit tests passed\./);
+
+  const coreH = fs.readFileSync(path.resolve(process.cwd(), 'native/src/core.h'), 'utf-8');
+  assert.match(coreH, /\bvoid\s+sr_format_bytes\s*\(/);
+  assert.match(coreH, /\bconst\s+char\s*\*\s*sr_capture_source_label\s*\(/);
+
+  const binPath = path.resolve(process.cwd(), 'native/bin/screenrec');
+  if (fs.existsSync(binPath)) {
+    const mode = fs.statSync(binPath).mode & 0o777;
+    assert.equal(mode, 0o755, `Expected native/bin/screenrec mode 0755, got 0${mode.toString(8)}`);
+  }
 });
 
 test('Native C11 sources enforce multi-distro POSIX/DEFAULT feature macros without _GNU_SOURCE', () => {
@@ -359,6 +369,23 @@ test('Native GTK3 Debian .deb package builds ELF binary, satisfies multi-distro 
       const x11Probe = JSON.parse(x11OverrideRaw) as { protocol: string; x11Display: string };
       assert.equal(x11Probe.protocol, 'x11');
       assert.equal(x11Probe.x11Display, ':97');
+
+      const emptyRt = path.join(isolatedRoot, 'no-sockets-rt');
+      fs.mkdirSync(emptyRt, { recursive: true });
+      const headlessRaw = execFileSync(elfPath, ['--probe-json'], {
+        cwd: isolatedRoot,
+        env: {
+          PATH: '/usr/bin:/bin',
+          HOME: isolatedRoot,
+          XDG_RUNTIME_DIR: emptyRt,
+          XDG_SESSION_TYPE: '',
+          WAYLAND_DISPLAY: '',
+          DISPLAY: '',
+        },
+        encoding: 'utf-8',
+      }).trim();
+      const headlessProbe = JSON.parse(headlessRaw) as { protocol: string };
+      assert.ok(['headless', 'x11', 'wayland'].includes(headlessProbe.protocol));
 
       // 6. Live headless Xvfb GTK3 window render, window controls, non-black PNG check,
       //    synthetic region overlay drag, audio-absent fallback, and cropped X11grab MP4 tests!

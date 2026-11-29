@@ -1,11 +1,14 @@
 import React, { useEffect, useImperativeHandle, useRef, useState } from 'react';
 import {
   AppWindow,
+  Check,
   ChevronDown,
   ChevronUp,
   Circle,
+  Clock,
   Crop,
   Download,
+  FolderOpen,
   Globe,
   Mic,
   Monitor,
@@ -15,18 +18,22 @@ import {
   RotateCcw,
   Square,
   Volume2,
+  X,
 } from 'lucide-react';
 import type { RecordedClip, SystemInfo } from '../types';
 import { buildLinuxCapturePipelineSummary } from '../utils/displayServer';
 import {
   buildDisplayMediaConstraints,
+  computePresetRegionRect,
   createMp4Filename,
   formatBytes,
   formatDuration,
+  getRecorderWorkflowGuidance,
   normalizeRegionRect,
   scaleRegionToSource,
   selectSupportedRecorderMimeType,
   type CaptureSourceType,
+  type RegionPreset,
   type RegionRect,
 } from '../utils/recorderConfig';
 import { createRecordingStreamMixer, type AudioMixerHandle } from '../utils/audioMixer';
@@ -36,6 +43,7 @@ import type { ShortcutActionId, ShortcutBinding } from '../utils/shortcuts';
 export type StudioState =
   | 'idle'
   | 'requesting'
+  | 'countdown'
   | 'recording'
   | 'paused'
   | 'converting'
@@ -51,9 +59,11 @@ interface RecorderStudioProps {
   systemLoading: boolean;
   simulationMode: 'auto' | 'wayland' | 'x11';
   shortcuts: ShortcutBinding[];
+  recordingsCount?: number;
   onChangeSimulationMode: (mode: 'auto' | 'wayland' | 'x11') => void;
   onClipSaved: (clip: RecordedClip) => void;
   onStateChange?: (state: StudioState, elapsedSeconds: number) => void;
+  onOpenRecordings?: () => void;
 }
 
 export const RecorderStudio: React.FC<RecorderStudioProps> = ({
@@ -62,9 +72,11 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   systemLoading,
   simulationMode,
   shortcuts,
+  recordingsCount = 0,
   onChangeSimulationMode,
   onClipSaved,
   onStateChange,
+  onOpenRecordings,
 }) => {
   const [sourceType, setSourceType] = useState<CaptureSourceType>('monitor');
   const [systemAudio, setSystemAudio] = useState<boolean>(true);
@@ -79,6 +91,8 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [latestClip, setLatestClip] = useState<RecordedClip | null>(null);
   const [showBackendInspector, setShowBackendInspector] = useState<boolean>(false);
+  const [countdownDuration, setCountdownDuration] = useState<0 | 3>(0);
+  const [countdownRemaining, setCountdownRemaining] = useState<number>(0);
 
   const [selectedRegion, setSelectedRegion] = useState<RegionRect | null>(null);
   const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
@@ -97,6 +111,9 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   const displayTrackRef = useRef<MediaStreamTrack | null>(null);
   const timerIntervalRef = useRef<number | null>(null);
   const meterIntervalRef = useRef<number | null>(null);
+  const countdownIntervalRef = useRef<number | null>(null);
+  const pendingStreamRef = useRef<MediaStream | null>(null);
+  const pendingDemoHandleRef = useRef<DemoStreamHandle | null>(null);
   const elapsedRef = useRef<number>(0);
 
   // Keep refs synchronized for async MediaRecorder.onstop callbacks
@@ -138,11 +155,30 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     }
   }, [includeCursor]);
 
+  const stopPendingCountdownResources = () => {
+    if (countdownIntervalRef.current !== null) {
+      window.clearInterval(countdownIntervalRef.current);
+      countdownIntervalRef.current = null;
+    }
+    if (pendingDemoHandleRef.current) {
+      pendingDemoHandleRef.current.stop();
+      pendingDemoHandleRef.current = null;
+    }
+    if (pendingStreamRef.current) {
+      pendingStreamRef.current.getTracks().forEach((track) => {
+        track.onended = null;
+        track.stop();
+      });
+      pendingStreamRef.current = null;
+    }
+  };
+
   // Cleanup active streams on unmount
   useEffect(() => {
     return () => {
       if (timerIntervalRef.current !== null) window.clearInterval(timerIntervalRef.current);
       if (meterIntervalRef.current !== null) window.clearInterval(meterIntervalRef.current);
+      stopPendingCountdownResources();
       demoHandleRef.current?.stop();
       mixerRef.current?.cleanup();
     };
@@ -348,7 +384,75 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     startTimers();
   };
 
+  const cancelCountdown = () => {
+    stopPendingCountdownResources();
+    setCountdownRemaining(0);
+    setStudioState('idle');
+  };
+
+  const validateRegionBeforeStart = (): boolean => {
+    if (sourceType === 'region' && !selectedRegion) {
+      setErrorMessage(
+        'Select a recording area on the preview stage (drag a rectangle or click Center 75%) first.'
+      );
+      stageRef.current?.focus();
+      return false;
+    }
+    return true;
+  };
+
+  const startCountdownWithStream = (
+    stream: MediaStream,
+    demoHandle: DemoStreamHandle | null
+  ) => {
+    stopPendingCountdownResources();
+    pendingStreamRef.current = stream;
+    pendingDemoHandleRef.current = demoHandle;
+
+    const vTrack = stream.getVideoTracks()[0] || null;
+    if (vTrack) {
+      vTrack.onended = () => {
+        cancelCountdown();
+      };
+    }
+
+    let remaining: number = countdownDuration;
+    setCountdownRemaining(remaining);
+    setStudioState('countdown');
+
+    countdownIntervalRef.current = window.setInterval(() => {
+      remaining -= 1;
+      if (remaining > 0) {
+        setCountdownRemaining(remaining);
+        return;
+      }
+
+      if (countdownIntervalRef.current !== null) {
+        window.clearInterval(countdownIntervalRef.current);
+        countdownIntervalRef.current = null;
+      }
+      if (vTrack) {
+        vTrack.onended = null;
+      }
+      const readyStream = pendingStreamRef.current;
+      const readyDemo = pendingDemoHandleRef.current;
+      pendingStreamRef.current = null;
+      pendingDemoHandleRef.current = null;
+      setCountdownRemaining(0);
+
+      if (!readyStream) {
+        setStudioState('idle');
+        return;
+      }
+      if (readyDemo) {
+        demoHandleRef.current = readyDemo;
+      }
+      void beginRecordingWithStream(readyStream);
+    }, 1000);
+  };
+
   const handleStartDisplayCapture = async () => {
+    if (!validateRegionBeforeStart()) return;
     setErrorMessage(null);
     setStudioState('requesting');
 
@@ -373,7 +477,11 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
       });
 
       const stream = await navigator.mediaDevices.getDisplayMedia(constraints);
-      await beginRecordingWithStream(stream);
+      if (countdownDuration > 0) {
+        startCountdownWithStream(stream, null);
+      } else {
+        await beginRecordingWithStream(stream);
+      }
     } catch (err) {
       setStudioState('idle');
       const rawMsg = err instanceof Error ? err.message : 'Screen capture could not start.';
@@ -384,7 +492,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         rawMsg.toLowerCase().includes('denied')
       ) {
         setErrorMessage(
-          'Screen selection was canceled or restricted by browser iframe permissions. On Debian desktop (.deb) or a standalone browser tab, native screen picking opens directly—or click "Record Test Screen" to test MP4 recording right here.'
+          'Screen selection was canceled or restricted by browser iframe permissions. On Debian desktop (.deb) or a standalone browser tab, native screen picking opens directly—or click "Try Simulated Test Screen" to test MP4 recording right here.'
         );
       } else {
         setErrorMessage(rawMsg);
@@ -393,6 +501,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   };
 
   const handleStartDemoCapture = async () => {
+    if (!validateRegionBeforeStart()) return;
     setErrorMessage(null);
     setStudioState('requesting');
     try {
@@ -402,8 +511,12 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         includeCursor,
         displayLabel: systemInfo?.displayServer.label || 'Debian Linux',
       });
-      demoHandleRef.current = demo;
-      await beginRecordingWithStream(demo.stream);
+      if (countdownDuration > 0) {
+        startCountdownWithStream(demo.stream, demo);
+      } else {
+        demoHandleRef.current = demo;
+        await beginRecordingWithStream(demo.stream);
+      }
     } catch (err) {
       setStudioState('idle');
       setErrorMessage(err instanceof Error ? err.message : 'Could not start test screen capture.');
@@ -433,6 +546,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
 
   const isBusy =
     studioState === 'requesting' ||
+    studioState === 'countdown' ||
     studioState === 'recording' ||
     studioState === 'paused' ||
     studioState === 'converting';
@@ -448,14 +562,18 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
       }
       switch (action) {
         case 'toggleRecord':
-          if (studioState === 'recording' || studioState === 'paused') {
+          if (studioState === 'countdown') {
+            cancelCountdown();
+          } else if (studioState === 'recording' || studioState === 'paused') {
             handleStopRecording();
           } else {
             void handleStartDisplayCapture();
           }
           break;
         case 'toggleDemoRecord':
-          if (studioState === 'recording' || studioState === 'paused') {
+          if (studioState === 'countdown') {
+            cancelCountdown();
+          } else if (studioState === 'recording' || studioState === 'paused') {
             handleStopRecording();
           } else {
             void handleStartDemoCapture();
@@ -556,10 +674,44 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     const normalized = normalizeRegionRect(dragOrigin.x, dragOrigin.y, pt.x, pt.y, pt.w, pt.h, 16);
     if (normalized) {
       setSelectedRegion(normalized);
+      setErrorMessage(null);
     }
     setDragOrigin(null);
     setDragCurrent(null);
   };
+
+  const applyRegionPreset = (preset: RegionPreset) => {
+    const rect = stageRef.current?.getBoundingClientRect();
+    const w = rect && rect.width > 0 ? rect.width : stageDimsRef.current.width || 640;
+    const h = rect && rect.height > 0 ? rect.height : stageDimsRef.current.height || 360;
+    stageDimsRef.current = { width: w, height: h };
+    const presetRect = computePresetRegionRect(preset, w, h);
+    if (presetRect) {
+      setSelectedRegion(presetRect);
+      setErrorMessage(null);
+    }
+  };
+
+  const resetToIdle = () => {
+    setLatestClip(null);
+    setErrorMessage(null);
+    setStudioState('idle');
+  };
+
+  const guidance = getRecorderWorkflowGuidance({
+    state: studioState,
+    sourceType,
+    hasRegion: Boolean(selectedRegion),
+    region: selectedRegion,
+    countdownRemaining,
+    recordCombo: comboFor('toggleRecord'),
+  });
+
+  const workflowSteps: { step: 1 | 2 | 3; label: string }[] = [
+    { step: 1, label: 'Target & Audio' },
+    { step: 2, label: 'Recording' },
+    { step: 3, label: 'Review & Save' },
+  ];
 
   const activeSelectionBox: RegionRect | null =
     dragOrigin && dragCurrent
@@ -594,34 +746,26 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   });
 
   return (
-    <section aria-labelledby="recorder-heading" className="space-y-6">
-      {/* Startup X11 / Wayland Auto-Detection Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-wrap items-center justify-between gap-4">
-        <div className="space-y-0.5">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
-            <span className="font-semibold text-slate-900">Display Server Auto-Detection</span>
-            <span aria-hidden="true">·</span>
-            {systemLoading ? (
-              <span>Scanning X11 and Wayland sockets...</span>
-            ) : (
-              <span className="font-mono text-slate-900 font-medium" data-testid="detected-display-label">
-                {systemInfo?.displayServer.label || 'Unknown'}
-              </span>
-            )}
-            {systemInfo && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span>{systemInfo.os.prettyName}</span>
-                <span aria-hidden="true">·</span>
-                <span>Output MP4 (H.264 + AAC)</span>
-              </>
-            )}
-          </div>
+    <section aria-labelledby="recorder-heading" className="space-y-5">
+      {/* Compact Environment Strip */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600">
+          <span className="font-semibold text-slate-900">Environment</span>
+          <span aria-hidden="true">·</span>
+          {systemLoading ? (
+            <span>Scanning X11 and Wayland sockets...</span>
+          ) : (
+            <span className="font-mono text-slate-900 font-medium" data-testid="detected-display-label">
+              {systemInfo?.displayServer.label || 'Unknown'}
+            </span>
+          )}
           {systemInfo && (
-            <p className="text-xs text-slate-500">
-              Backend: {systemInfo.displayServer.captureBackend} · Detected via{' '}
-              <span className="font-mono">{systemInfo.displayServer.detectedVia}</span>
-            </p>
+            <>
+              <span aria-hidden="true">·</span>
+              <span>{systemInfo.os.prettyName}</span>
+              <span aria-hidden="true">·</span>
+              <span>MP4 (H.264 + AAC)</span>
+            </>
           )}
         </div>
 
@@ -629,7 +773,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
           type="button"
           onClick={() => setShowBackendInspector((prev) => !prev)}
           aria-expanded={showBackendInspector}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap shrink-0"
         >
           <span>Inspect X11 / Wayland</span>
           {showBackendInspector ? (
@@ -640,15 +784,21 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         </button>
       </div>
 
-      {/* Optional Display Protocol Inspector & Pipeline View */}
+      {/* Collapsible Display Protocol Inspector & Pipeline View */}
       {showBackendInspector && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-4">
-            <div>
+            <div className="space-y-1">
               <h2 className="text-sm font-semibold text-slate-900">
                 Linux Display Protocol & Capture Pipeline
               </h2>
-              <p className="text-xs text-slate-600 mt-0.5">
+              {systemInfo && (
+                <p className="text-xs text-slate-600">
+                  Backend: <span className="font-medium text-slate-800">{systemInfo.displayServer.captureBackend}</span> · Detected via{' '}
+                  <span className="font-mono">{systemInfo.displayServer.detectedVia}</span>
+                </p>
+              )}
+              <p className="text-xs text-slate-500">
                 ScreenRec probes Wayland/X11 compositor sockets (
                 <code className="font-mono">/run/user/$UID/wayland-*</code>,{' '}
                 <code className="font-mono">/tmp/.X11-unix/X*</code>),{' '}
@@ -692,30 +842,74 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         </div>
       )}
 
+      {/* 3-Step Workflow Stepper & Contextual Guidance */}
+      <div className="bg-white border border-slate-200 rounded-xl px-5 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <ol
+          data-testid="workflow-stepper"
+          aria-label="Recording workflow steps"
+          className="flex flex-wrap items-center gap-2 text-xs"
+        >
+          {workflowSteps.map((ws, idx) => {
+            const isDone = ws.step < guidance.step || (studioState === 'completed' && ws.step === 3);
+            const isCurrent = ws.step === guidance.step && !(studioState === 'completed' && ws.step === 3);
+            return (
+              <li key={ws.step} className="flex items-center gap-2">
+                <span
+                  aria-current={isCurrent ? 'step' : undefined}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full font-semibold transition-colors ${
+                    isCurrent
+                      ? 'bg-slate-900 text-white'
+                      : isDone
+                        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                        : 'bg-slate-100 text-slate-500'
+                  }`}
+                >
+                  {isDone ? (
+                    <Check className="w-3 h-3" aria-hidden="true" />
+                  ) : (
+                    <span className="font-mono">{ws.step}</span>
+                  )}
+                  <span>{ws.label}</span>
+                </span>
+                {idx < workflowSteps.length - 1 && (
+                  <span aria-hidden="true" className="text-slate-300">
+                    /
+                  </span>
+                )}
+              </li>
+            );
+          })}
+        </ol>
+
+        <div data-testid="workflow-guidance-banner" className="text-xs text-slate-600 md:text-right">
+          <span className="font-semibold text-slate-900">{guidance.headline}:</span>{' '}
+          <span>{guidance.nextActionHint}</span>
+        </div>
+      </div>
+
       {/* Main 2-Column Simple Recorder Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         {/* Left Column: Capture Settings */}
-        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between space-y-6">
-          <div className="space-y-6">
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between space-y-5">
+          <div className="space-y-5">
             <div>
               <h1 id="recorder-heading" className="text-xl font-bold text-slate-900">
                 New Screen Recording
               </h1>
-              <p className="text-sm text-slate-600 mt-1">
-                Choose what to capture, configure audio and cursor visibility, and save directly in
-                MP4 format.
+              <p className="text-xs text-slate-600 mt-1">
+                Pick a target, toggle audio or countdown, and export straight to MP4.
               </p>
             </div>
 
             {/* 1. Source Target Selector */}
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <span className="block text-xs font-semibold text-slate-700">
                 1. Capture Source
               </span>
               <div
                 role="group"
                 aria-label="Capture source"
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
               >
                 {sourceOptions.map((opt) => {
                   const Icon = opt.icon;
@@ -727,15 +921,18 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                       data-testid={opt.testId}
                       disabled={isBusy}
                       aria-pressed={selected}
-                      onClick={() => setSourceType(opt.id)}
-                      className={`flex flex-col items-start p-3 rounded-lg border text-left transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 ${
+                      onClick={() => {
+                        setSourceType(opt.id);
+                        setErrorMessage(null);
+                      }}
+                      className={`flex flex-col items-start p-2.5 rounded-lg border text-left transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 ${
                         selected
                           ? 'border-slate-900 bg-slate-900 text-white'
                           : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
                       }`}
                     >
                       <Icon
-                        className={`w-4 h-4 mb-2 ${selected ? 'text-red-400' : 'text-slate-600'}`}
+                        className={`w-4 h-4 mb-1.5 ${selected ? 'text-red-400' : 'text-slate-600'}`}
                       />
                       <span className="text-xs font-semibold whitespace-nowrap">{opt.label}</span>
                       <span
@@ -752,15 +949,15 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
             </div>
 
             {/* 2. Audio & Mouse Cursor Options */}
-            <div className="space-y-2.5">
+            <div className="space-y-2">
               <span className="block text-xs font-semibold text-slate-700">
-                2. Audio & Pointer Options
+                2. Audio, Pointer & Countdown
               </span>
 
               <div className="divide-y divide-slate-200 border border-slate-200 rounded-lg">
                 {/* System Audio */}
-                <label className="flex items-center justify-between gap-4 p-3.5 cursor-pointer hover:bg-slate-50 transition-colors">
-                  <div className="flex items-start gap-3">
+                <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
+                  <div className="flex items-start gap-2.5">
                     <Volume2 className="w-4 h-4 text-slate-600 mt-0.5 shrink-0" aria-hidden="true" />
                     <div>
                       <span className="block text-sm font-medium text-slate-900">
@@ -773,7 +970,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                         </kbd>
                       </span>
                       <span className="block text-xs text-slate-500">
-                        Record desktop output or browser tab sound
+                        Desktop output or browser tab sound
                       </span>
                     </div>
                   </div>
@@ -788,9 +985,9 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                 </label>
 
                 {/* Microphone Audio */}
-                <div className="p-3.5 space-y-2.5 hover:bg-slate-50 transition-colors">
+                <div className="px-3.5 py-2.5 space-y-2 hover:bg-slate-50 transition-colors">
                   <label className="flex items-center justify-between gap-4 cursor-pointer">
-                    <div className="flex items-start gap-3">
+                    <div className="flex items-start gap-2.5">
                       <Mic className="w-4 h-4 text-slate-600 mt-0.5 shrink-0" aria-hidden="true" />
                       <div>
                         <span className="block text-sm font-medium text-slate-900">
@@ -803,7 +1000,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                           </kbd>
                         </span>
                         <span className="block text-xs text-slate-500">
-                          Mix your voiceover into the recording
+                          Mix voiceover into recording
                         </span>
                       </div>
                     </div>
@@ -818,7 +1015,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   </label>
 
                   {micAudio && (
-                    <div className="pl-7">
+                    <div className="pl-6">
                       <label htmlFor="mic-device-select" className="sr-only">
                         Microphone input device
                       </label>
@@ -844,8 +1041,8 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                 </div>
 
                 {/* Mouse Cursor Visibility (Can also be toggled live!) */}
-                <label className="flex items-center justify-between gap-4 p-3.5 cursor-pointer hover:bg-slate-50 transition-colors">
-                  <div className="flex items-start gap-3">
+                <label className="flex items-center justify-between gap-4 px-3.5 py-2.5 cursor-pointer hover:bg-slate-50 transition-colors">
+                  <div className="flex items-start gap-2.5">
                     <MousePointer
                       className="w-4 h-4 text-slate-600 mt-0.5 shrink-0"
                       aria-hidden="true"
@@ -861,7 +1058,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                         </kbd>
                       </span>
                       <span className="block text-xs text-slate-500">
-                        Show mouse pointer movements in screencast
+                        Show mouse pointer in screencast
                       </span>
                     </div>
                   </div>
@@ -874,6 +1071,48 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                     className="w-4 h-4 accent-slate-900 rounded cursor-pointer disabled:opacity-50"
                   />
                 </label>
+
+                {/* Pre-Record Countdown Selector */}
+                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5">
+                    <Clock className="w-4 h-4 text-slate-600 shrink-0" aria-hidden="true" />
+                    <span className="text-sm font-medium text-slate-900">Start Delay</span>
+                  </div>
+                  <div
+                    role="group"
+                    aria-label="Pre-record countdown"
+                    className="inline-flex items-center gap-1 p-0.5 bg-slate-100 rounded-md"
+                  >
+                    <button
+                      type="button"
+                      data-testid="countdown-0s-btn"
+                      disabled={isBusy}
+                      aria-pressed={countdownDuration === 0}
+                      onClick={() => setCountdownDuration(0)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50 ${
+                        countdownDuration === 0
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Instant (0s)
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="countdown-3s-btn"
+                      disabled={isBusy}
+                      aria-pressed={countdownDuration === 3}
+                      onClick={() => setCountdownDuration(3)}
+                      className={`px-2.5 py-1 text-xs font-semibold rounded transition-colors disabled:opacity-50 ${
+                        countdownDuration === 3
+                          ? 'bg-white text-slate-900 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      3s Countdown
+                    </button>
+                  </div>
+                </div>
               </div>
             </div>
           </div>
@@ -932,14 +1171,39 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   </kbd>
                 </button>
               </div>
-            ) : (
-              <div className="space-y-2.5">
+            ) : studioState === 'countdown' ? (
+              <button
+                type="button"
+                aria-keyshortcuts={comboFor('toggleRecord')}
+                onClick={cancelCountdown}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-slate-900 bg-amber-100 hover:bg-amber-200 border border-amber-300 rounded-lg transition-colors whitespace-nowrap"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+                <span>Cancel Countdown ({countdownRemaining}s)</span>
+              </button>
+            ) : studioState === 'completed' ? (
+              <div className="p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 space-y-2.5">
+                <p className="text-xs font-semibold text-emerald-900">
+                  Clip saved to your session list. Preview or download on the right.
+                </p>
                 <button
                   type="button"
+                  onClick={resetToIdle}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Prepare Another Recording</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  data-testid="start-recording-btn"
                   disabled={studioState === 'requesting' || studioState === 'converting'}
                   aria-keyshortcuts={comboFor('toggleRecord')}
                   onClick={handleStartDisplayCapture}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shadow-xs"
                 >
                   <Circle className="w-4 h-4 fill-current" aria-hidden="true" />
                   <span>
@@ -959,21 +1223,24 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   )}
                 </button>
 
-                <button
-                  type="button"
-                  disabled={studioState === 'requesting' || studioState === 'converting'}
-                  aria-keyshortcuts={comboFor('toggleDemoRecord')}
-                  onClick={handleStartDemoCapture}
-                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
-                >
-                  <span>Record Test Screen (Simulated Preview)</span>
-                  <kbd
-                    aria-hidden="true"
-                    className="font-mono text-[11px] text-slate-500"
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    data-testid="start-demo-btn"
+                    disabled={studioState === 'requesting' || studioState === 'converting'}
+                    aria-keyshortcuts={comboFor('toggleDemoRecord')}
+                    onClick={handleStartDemoCapture}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 disabled:opacity-50 rounded-md transition-colors whitespace-nowrap"
                   >
-                    {comboFor('toggleDemoRecord')}
-                  </kbd>
-                </button>
+                    <span>Try Simulated Test Screen</span>
+                    <kbd
+                      aria-hidden="true"
+                      className="font-mono text-[11px] text-slate-400"
+                    >
+                      {comboFor('toggleDemoRecord')}
+                    </kbd>
+                  </button>
+                </div>
               </div>
             )}
           </div>
@@ -988,11 +1255,13 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   ? 'MP4 Recording Ready'
                   : studioState === 'converting'
                     ? 'Finalizing MP4 File'
-                    : studioState === 'recording'
-                      ? 'Recording Active'
-                      : studioState === 'paused'
-                        ? 'Recording Paused'
-                        : 'Preview Stage'}
+                    : studioState === 'countdown'
+                      ? 'Starting Soon'
+                      : studioState === 'recording'
+                        ? 'Recording Active'
+                        : studioState === 'paused'
+                          ? 'Recording Paused'
+                          : 'Preview Stage'}
               </span>
               <span aria-hidden="true">·</span>
               <span>
@@ -1041,6 +1310,32 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
               />
             )}
 
+            {/* Pre-Record Countdown Overlay */}
+            {studioState === 'countdown' && (
+              <div
+                data-testid="countdown-overlay"
+                role="status"
+                aria-live="assertive"
+                className="absolute inset-0 z-10 bg-slate-950/90 flex flex-col items-center justify-center text-center px-6 space-y-4"
+              >
+                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                  Recording starts in
+                </span>
+                <span className="font-mono text-6xl font-bold text-white tabular-nums">
+                  {countdownRemaining}
+                </span>
+                <button
+                  type="button"
+                  data-testid="countdown-cancel-btn"
+                  onClick={cancelCountdown}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-900 bg-white hover:bg-slate-200 rounded-lg transition-colors"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Cancel</span>
+                </button>
+              </div>
+            )}
+
             {/* Converting State */}
             {studioState === 'converting' && (
               <div className="text-center px-6 space-y-2">
@@ -1056,34 +1351,36 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
               (sourceType === 'region' ? (
                 <div
                   ref={stageRef}
+                  tabIndex={-1}
                   data-testid="region-selector-stage"
                   onMouseDown={handleStageMouseDown}
                   onMouseMove={handleStageMouseMove}
                   onMouseUp={handleStageMouseUp}
                   onMouseLeave={handleStageMouseUp}
-                  className="relative w-full h-full min-h-[320px] select-none cursor-crosshair bg-slate-900 grid grid-cols-2 grid-rows-2"
+                  className="relative w-full h-full min-h-[320px] select-none cursor-crosshair bg-slate-900 focus:outline-2 focus:outline-red-500"
                 >
-                  <div className="border-r border-b border-slate-700/60 bg-blue-950/35 p-3 text-[11px] font-mono text-slate-400">
-                    Q1 (0, 0)
-                  </div>
-                  <div className="border-b border-slate-700/60 bg-emerald-950/35 p-3 text-[11px] font-mono text-slate-400">
-                    Q2 (640, 0)
-                  </div>
-                  <div className="border-r border-slate-700/60 bg-amber-950/35 p-3 text-[11px] font-mono text-slate-400">
-                    Q3 (0, 360)
-                  </div>
-                  <div className="bg-purple-950/35 p-3 text-[11px] font-mono text-slate-400">
-                    Q4 (640, 360)
+                  {/* Clean subtle rule-of-thirds framing guides */}
+                  <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-35">
+                    <div className="border-r border-b border-dashed border-slate-600" />
+                    <div className="border-r border-b border-dashed border-slate-600" />
+                    <div className="border-b border-dashed border-slate-600" />
+                    <div className="border-r border-b border-dashed border-slate-600" />
+                    <div className="border-r border-b border-dashed border-slate-600" />
+                    <div className="border-b border-dashed border-slate-600" />
+                    <div className="border-r border-dashed border-slate-600" />
+                    <div className="border-r border-dashed border-slate-600" />
+                    <div />
                   </div>
 
                   {!activeSelectionBox && (
                     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6 space-y-2">
                       <Crop className="w-8 h-8 text-red-400" aria-hidden="true" />
                       <p className="text-sm font-medium text-slate-100">
-                        Click and drag inside this stage to select a recording area
+                        Drag inside this canvas to frame your recording area
                       </p>
                       <p className="text-xs text-slate-400">
-                        Exports cropped H.264 + AAC <span className="font-mono">.mp4</span>
+                        Or choose <span className="text-slate-200 font-medium">Center 75%</span> or{' '}
+                        <span className="text-slate-200 font-medium">Full Frame</span> below
                       </p>
                     </div>
                   )}
@@ -1122,28 +1419,50 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
               ))}
           </div>
 
-          {sourceType === 'region' && (studioState === 'idle' || studioState === 'requesting') && (
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              <span
-                data-testid="region-dimensions-badge"
-                className="font-mono text-xs text-slate-700 bg-slate-100 px-2.5 py-1 rounded-md"
-              >
-                {activeSelectionBox
-                  ? `${activeSelectionBox.width}x${activeSelectionBox.height} at (${activeSelectionBox.x}, ${activeSelectionBox.y})`
-                  : 'No area selected (drag on preview stage)'}
-              </span>
-              <button
-                type="button"
-                data-testid="region-reset-btn"
-                disabled={isBusy || !selectedRegion}
-                onClick={() => setSelectedRegion(null)}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-md transition-colors"
-              >
-                <RotateCcw className="w-3 h-3" aria-hidden="true" />
-                <span>Reset Area</span>
-              </button>
-            </div>
-          )}
+          {sourceType === 'region' &&
+            (studioState === 'idle' || studioState === 'requesting' || studioState === 'countdown') && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <span
+                  data-testid="region-dimensions-badge"
+                  className="font-mono text-xs text-slate-700 bg-slate-100 px-2.5 py-1 rounded-md"
+                >
+                  {activeSelectionBox
+                    ? `${activeSelectionBox.width}x${activeSelectionBox.height} at (${activeSelectionBox.x}, ${activeSelectionBox.y})`
+                    : 'No area selected (drag or pick a preset)'}
+                </span>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="region-preset-center-btn"
+                    disabled={isBusy}
+                    onClick={() => applyRegionPreset('center')}
+                    className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-md transition-colors"
+                  >
+                    Center 75%
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="region-preset-full-btn"
+                    disabled={isBusy}
+                    onClick={() => applyRegionPreset('full')}
+                    className="px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-md transition-colors"
+                  >
+                    Full Frame
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="region-reset-btn"
+                    disabled={isBusy || !selectedRegion}
+                    onClick={() => setSelectedRegion(null)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-md transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                    <span>Reset Area</span>
+                  </button>
+                </div>
+              </div>
+            )}
 
           {/* Bottom Bar: Audio Level Meter during recording OR Save MP4 actions when completed */}
           {(studioState === 'recording' || studioState === 'paused') && (
@@ -1175,26 +1494,39 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                 <span>MP4</span>
               </div>
 
-              <div className="flex items-center gap-2.5">
+              <div data-testid="post-record-actions" className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
-                    setLatestClip(null);
-                    setStudioState('idle');
-                  }}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                  data-testid="new-recording-btn"
+                  onClick={resetToIdle}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>New Recording</span>
+                  <span>Record Again</span>
                 </button>
 
+                {onOpenRecordings && (
+                  <button
+                    type="button"
+                    data-testid="view-all-clips-btn"
+                    onClick={onOpenRecordings}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      View in Recordings{recordingsCount > 0 ? ` (${recordingsCount})` : ''}
+                    </span>
+                  </button>
+                )}
+
                 <a
+                  data-testid="save-mp4-btn"
                   href={latestClip.url}
                   download={latestClip.filename}
                   className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-lg transition-colors whitespace-nowrap"
                 >
                   <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Save MP4 File</span>
+                  <span>Save MP4</span>
                 </a>
               </div>
             </div>

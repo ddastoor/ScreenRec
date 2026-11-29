@@ -1,5 +1,15 @@
 export type CaptureSourceType = 'monitor' | 'window' | 'browser' | 'region';
 
+export type RegionPreset = 'center' | 'full';
+export type WorkflowStepIndex = 1 | 2 | 3;
+
+export interface RecorderWorkflowGuidance {
+  step: WorkflowStepIndex;
+  stepLabel: string;
+  headline: string;
+  nextActionHint: string;
+}
+
 export interface RegionRect {
   x: number;
   y: number;
@@ -215,4 +225,135 @@ export function selectSupportedRecorderMimeType(
     }
   }
   return '';
+}
+
+/**
+ * Computes a normalized even-dimensioned RegionRect for 1-click area presets
+ * ('center' 75% or 'full' frame) within the given stage bounds.
+ */
+export function computePresetRegionRect(
+  preset: RegionPreset,
+  boundsW: number,
+  boundsH: number
+): RegionRect | null {
+  if (!Number.isFinite(boundsW) || !Number.isFinite(boundsH)) {
+    return null;
+  }
+  if (preset === 'full') {
+    return normalizeRegionRect(0, 0, boundsW, boundsH, boundsW, boundsH, 16);
+  }
+  const marginX = boundsW * 0.125;
+  const marginY = boundsH * 0.125;
+  return normalizeRegionRect(
+    marginX,
+    marginY,
+    boundsW - marginX,
+    boundsH - marginY,
+    boundsW,
+    boundsH,
+    16
+  );
+}
+
+/**
+ * Returns the current 3-step workflow phase and plain-language guidance
+ * for the active studio state and capture source.
+ */
+export function getRecorderWorkflowGuidance(params: {
+  state: 'idle' | 'requesting' | 'countdown' | 'recording' | 'paused' | 'converting' | 'completed';
+  sourceType: CaptureSourceType;
+  hasRegion: boolean;
+  region?: RegionRect | null;
+  countdownRemaining?: number;
+  recordCombo?: string;
+}): RecorderWorkflowGuidance {
+  const combo = params.recordCombo?.trim() || 'F9';
+
+  switch (params.state) {
+    case 'requesting':
+      return {
+        step: 2,
+        stepLabel: 'Recording',
+        headline: 'Choose your capture source',
+        nextActionHint: 'Confirm the screen, window, or browser tab in the picker dialog to begin.',
+      };
+    case 'countdown': {
+      const rem = Math.max(0, Math.ceil(params.countdownRemaining ?? 0));
+      return {
+        step: 2,
+        stepLabel: 'Recording',
+        headline: rem > 0 ? `Starting in ${rem}s...` : 'Starting recording...',
+        nextActionHint: 'Switch to the content you want to capture, or click Cancel to abort.',
+      };
+    }
+    case 'recording':
+      return {
+        step: 2,
+        stepLabel: 'Recording',
+        headline: 'Recording in progress',
+        nextActionHint: `Click Stop & Save MP4 or press ${combo} when you finish.`,
+      };
+    case 'paused':
+      return {
+        step: 2,
+        stepLabel: 'Recording',
+        headline: 'Recording paused',
+        nextActionHint: `Resume when ready, or press ${combo} to save your MP4.`,
+      };
+    case 'converting':
+      return {
+        step: 3,
+        stepLabel: 'Review & Save',
+        headline: 'Finalizing MP4 video',
+        nextActionHint: 'Encoding H.264 + AAC into a fast-start MP4 file...',
+      };
+    case 'completed':
+      return {
+        step: 3,
+        stepLabel: 'Review & Save',
+        headline: 'MP4 recording ready',
+        nextActionHint: 'Preview below, download your MP4, or open Recordings to manage clips.',
+      };
+    case 'idle':
+    default:
+      if (params.sourceType === 'region') {
+        if (!params.hasRegion) {
+          return {
+            step: 1,
+            stepLabel: 'Target & Audio',
+            headline: 'Select a recording area',
+            nextActionHint: 'Drag a rectangle on the preview stage or click Center 75% before starting.',
+          };
+        }
+        const dims = params.region ? ` (${params.region.width}×${params.region.height})` : '';
+        return {
+          step: 1,
+          stepLabel: 'Target & Audio',
+          headline: `Area ready${dims}`,
+          nextActionHint: `Click Start Recording (${combo}) to capture the selected area.`,
+        };
+      }
+      if (params.sourceType === 'window') {
+        return {
+          step: 1,
+          stepLabel: 'Target & Audio',
+          headline: 'Ready to record an app window',
+          nextActionHint: `Click Start Recording (${combo}) and choose the window to capture.`,
+        };
+      }
+      if (params.sourceType === 'browser') {
+        return {
+          step: 1,
+          stepLabel: 'Target & Audio',
+          headline: 'Ready to record a browser tab',
+          nextActionHint: `Click Start Recording (${combo}) and pick a tab from your browser.`,
+        };
+      }
+      return {
+        step: 1,
+        stepLabel: 'Target & Audio',
+        headline: 'Ready to record your screen',
+        nextActionHint: `Configure audio or countdown if needed, then click Start Recording (${combo}).`,
+      };
+  }
 }

@@ -845,6 +845,7 @@ void sr_make_default_mp4_filename(SrCaptureSource source, char *buf, size_t buf_
 }
 
 void sr_format_duration(int total_seconds, char *buf, size_t buf_size) {
+    if (!buf || buf_size == 0) return;
     if (total_seconds < 0) total_seconds = 0;
     int hrs  = total_seconds / 3600;
     int mins = (total_seconds % 3600) / 60;
@@ -853,6 +854,43 @@ void sr_format_duration(int total_seconds, char *buf, size_t buf_size) {
         snprintf(buf, buf_size, "%02d:%02d:%02d", hrs, mins, secs);
     } else {
         snprintf(buf, buf_size, "%02d:%02d", mins, secs);
+    }
+}
+
+void sr_format_bytes(uint64_t bytes, char *buf, size_t buf_size) {
+    if (!buf || buf_size == 0) return;
+    if (bytes == 0) {
+        snprintf(buf, buf_size, "0 B");
+    } else if (bytes < 1024ULL) {
+        snprintf(buf, buf_size, "%llu B", (unsigned long long)bytes);
+    } else if (bytes < 1024ULL * 1024ULL) {
+        double kb = (double)bytes / 1024.0;
+        if (kb >= 100.0) {
+            snprintf(buf, buf_size, "%.0f KB", kb);
+        } else {
+            snprintf(buf, buf_size, "%.1f KB", kb);
+        }
+    } else if (bytes < 1024ULL * 1024ULL * 1024ULL) {
+        double mb = (double)bytes / (1024.0 * 1024.0);
+        snprintf(buf, buf_size, "%.1f MB", mb);
+    } else {
+        double gb = (double)bytes / (1024.0 * 1024.0 * 1024.0);
+        snprintf(buf, buf_size, "%.2f GB", gb);
+    }
+}
+
+const char *sr_capture_source_label(SrCaptureSource source) {
+    switch (source) {
+        case SR_SOURCE_SCREEN:
+            return "Entire Screen";
+        case SR_SOURCE_WINDOW:
+            return "App Window";
+        case SR_SOURCE_BROWSER:
+            return "Browser Tab / Window";
+        case SR_SOURCE_REGION:
+            return "Select Area";
+        default:
+            return "Screen";
     }
 }
 

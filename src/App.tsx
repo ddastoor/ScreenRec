@@ -39,9 +39,22 @@ export function App() {
   const [rebindingAction, setRebindingAction] = useState<ShortcutActionId | null>(null);
   const [studioState, setStudioState] = useState<StudioState>('idle');
   const [studioElapsed, setStudioElapsed] = useState<number>(0);
+  const [recentSavedFilename, setRecentSavedFilename] = useState<string | null>(null);
 
+  const activeViewRef = useRef<ActiveView>('recorder');
   const recorderRef = useRef<RecorderStudioHandle | null>(null);
   const lastTriggerTimeRef = useRef<number>(0);
+
+  useEffect(() => {
+    activeViewRef.current = activeView;
+  }, [activeView]);
+
+  const selectView = useCallback((view: ActiveView) => {
+    setActiveView(view);
+    if (view === 'recorder' || view === 'recordings') {
+      setRecentSavedFilename(null);
+    }
+  }, []);
 
   const fetchStartupSystemInfo = useCallback(async (mode: 'auto' | 'wayland' | 'x11') => {
     setSystemLoading(true);
@@ -77,6 +90,9 @@ export function App() {
 
   const handleClipSaved = (clip: RecordedClip) => {
     setRecordings((prev) => [clip, ...prev]);
+    if (activeViewRef.current !== 'recorder') {
+      setRecentSavedFilename(clip.filename);
+    }
   };
 
   const handleDeleteClip = (id: string) => {
@@ -165,7 +181,7 @@ export function App() {
         recordingsCount={recordings.length}
         appVersion={appVersion}
         isInstalledDesktop={Boolean(systemInfo?.isInstalledDesktop || window.screenRecDesktop?.isDesktopApp)}
-        onSelectView={setActiveView}
+        onSelectView={selectView}
       />
 
       <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-6 sm:py-8 space-y-6">
@@ -187,7 +203,7 @@ export function App() {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveView(tab.id)}
+              onClick={() => selectView(tab.id)}
               aria-current={activeView === tab.id ? 'page' : undefined}
               className={`flex-1 min-h-[40px] px-2 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                 activeView === tab.id
@@ -200,9 +216,10 @@ export function App() {
           ))}
         </nav>
 
-        {/* Global Recording Bar when recording or paused on non-recorder views */}
+        {/* Global Recording Bar when countdown, recording, paused, or converting on non-recorder views */}
         {activeView !== 'recorder' &&
-          (studioState === 'recording' ||
+          (studioState === 'countdown' ||
+            studioState === 'recording' ||
             studioState === 'paused' ||
             studioState === 'converting') && (
             <div
@@ -213,11 +230,13 @@ export function App() {
             >
               <div className="flex items-center gap-2 text-xs text-slate-700">
                 <span className="font-semibold text-slate-900">
-                  {studioState === 'converting'
-                    ? 'Finalizing MP4 File'
-                    : studioState === 'paused'
-                      ? 'Recording Paused'
-                      : 'Recording Active'}
+                  {studioState === 'countdown'
+                    ? 'Starting Recording Soon'
+                    : studioState === 'converting'
+                      ? 'Finalizing MP4 File'
+                      : studioState === 'paused'
+                        ? 'Recording Paused'
+                        : 'Recording Active'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="font-mono font-semibold text-slate-900 tabular-nums">
@@ -225,26 +244,67 @@ export function App() {
                 </span>
               </div>
 
-              {studioState !== 'converting' && (
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => triggerShortcutAction('togglePause')}
-                    className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    {studioState === 'paused' ? 'Resume' : 'Pause'} ({pauseCombo})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => triggerShortcutAction('toggleRecord')}
-                    className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
-                  >
-                    Stop & Save MP4 ({recordCombo})
-                  </button>
-                </div>
+              {studioState === 'countdown' ? (
+                <button
+                  type="button"
+                  onClick={() => triggerShortcutAction('toggleRecord')}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap"
+                >
+                  Cancel Countdown ({recordCombo})
+                </button>
+              ) : (
+                studioState !== 'converting' && (
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => triggerShortcutAction('togglePause')}
+                      className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      {studioState === 'paused' ? 'Resume' : 'Pause'} ({pauseCombo})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => triggerShortcutAction('toggleRecord')}
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+                    >
+                      Stop & Save MP4 ({recordCombo})
+                    </button>
+                  </div>
+                )
               )}
             </div>
           )}
+
+        {/* Non-intrusive banner when a clip finishes while viewing another tab */}
+        {activeView !== 'recorder' && recentSavedFilename && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="clip-ready-banner"
+            className="bg-emerald-50 border border-emerald-200 rounded-xl px-5 py-3 flex flex-wrap items-center justify-between gap-4"
+          >
+            <div className="text-xs text-emerald-900">
+              <span className="font-semibold">MP4 recording ready:</span>{' '}
+              <span className="font-mono">{recentSavedFilename}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => selectView('recordings')}
+                className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-700 hover:bg-emerald-800 rounded-lg transition-colors whitespace-nowrap"
+              >
+                View in Recordings
+              </button>
+              <button
+                type="button"
+                onClick={() => setRecentSavedFilename(null)}
+                className="px-3 py-1.5 text-xs font-medium text-emerald-900 bg-emerald-100 hover:bg-emerald-200 rounded-lg transition-colors whitespace-nowrap"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        )}
 
         <div className={activeView === 'recorder' ? 'block' : 'hidden'}>
           <RecorderStudio
@@ -253,9 +313,11 @@ export function App() {
             systemLoading={systemLoading}
             simulationMode={simulationMode}
             shortcuts={shortcuts}
+            recordingsCount={recordings.length}
             onChangeSimulationMode={setSimulationMode}
             onClipSaved={handleClipSaved}
             onStateChange={handleStudioStateChange}
+            onOpenRecordings={() => selectView('recordings')}
           />
         </div>
 
@@ -263,7 +325,7 @@ export function App() {
           <RecordingsList
             clips={recordings}
             onDeleteClip={handleDeleteClip}
-            onGoToRecorder={() => setActiveView('recorder')}
+            onGoToRecorder={() => selectView('recorder')}
           />
         )}
 

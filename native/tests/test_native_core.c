@@ -238,9 +238,18 @@ static void test_region_normalization_and_parsing(void) {
     assert(sr_parse_region_string("1100,600,400,400", 1280, 800, &parsed) == true);
     assert(parsed.valid && parsed.x == 1100 && parsed.y == 600 && parsed.width == 180 && parsed.height == 200);
 
+    assert(sr_parse_region_string("  240x180+0+0  ", 1280, 800, &parsed) == true);
+    assert(parsed.valid && parsed.x == 0 && parsed.y == 0 && parsed.width == 240 && parsed.height == 180);
+
+    assert(sr_parse_region_string("10,10,16,16", 1280, 800, &parsed) == true);
+    assert(parsed.valid && parsed.x == 10 && parsed.y == 10 && parsed.width == 16 && parsed.height == 16);
+
     assert(sr_parse_region_string(NULL, 1280, 800, &parsed) == false);
     assert(sr_parse_region_string("", 1280, 800, &parsed) == false);
     assert(sr_parse_region_string("not-a-region", 1280, 800, &parsed) == false);
+    assert(sr_parse_region_string("0,0,0,0", 1280, 800, &parsed) == false);
+    assert(sr_parse_region_string("0x100+0+0", 1280, 800, &parsed) == false);
+    assert(sr_parse_region_string("10,10,15,20", 1280, 800, &parsed) == false);
     assert(sr_parse_region_string("100,80,10,10", 1280, 800, &parsed) == false);
     assert(sr_parse_region_string("100,80,-50,200", 1280, 800, &parsed) == false);
     assert(sr_parse_region_string("100,80,320,240,extra", 1280, 800, &parsed) == false);
@@ -627,10 +636,62 @@ static void test_shortcuts_and_formatting(void) {
     char dur[32];
     sr_format_duration(-5, dur, sizeof(dur));
     assert(strcmp(dur, "00:00") == 0);
+    sr_format_duration(59, dur, sizeof(dur));
+    assert(strcmp(dur, "00:59") == 0);
+    sr_format_duration(60, dur, sizeof(dur));
+    assert(strcmp(dur, "01:00") == 0);
     sr_format_duration(65, dur, sizeof(dur));
     assert(strcmp(dur, "01:05") == 0);
+    sr_format_duration(3599, dur, sizeof(dur));
+    assert(strcmp(dur, "59:59") == 0);
+    sr_format_duration(3600, dur, sizeof(dur));
+    assert(strcmp(dur, "01:00:00") == 0);
     sr_format_duration(3661, dur, sizeof(dur));
     assert(strcmp(dur, "01:01:01") == 0);
+    sr_format_duration(65, NULL, 0);
+    sr_format_duration(65, dur, 0);
+
+    char bbuf[32];
+    sr_format_bytes(0, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "0 B") == 0);
+    sr_format_bytes(1, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "1 B") == 0);
+    sr_format_bytes(512, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "512 B") == 0);
+    sr_format_bytes(1023, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "1023 B") == 0);
+    sr_format_bytes(1024, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "1.0 KB") == 0);
+    sr_format_bytes(2048, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "2.0 KB") == 0);
+    sr_format_bytes(102399ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "100.0 KB") == 0);
+    sr_format_bytes(102400ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "100 KB") == 0);
+    sr_format_bytes(420ULL * 1024ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "420 KB") == 0);
+    sr_format_bytes(1024ULL * 1024ULL - 1ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "1024 KB") == 0);
+    sr_format_bytes(1024ULL * 1024ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "1.0 MB") == 0);
+    sr_format_bytes((uint64_t)(12.4 * 1024.0 * 1024.0), bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "12.4 MB") == 0);
+    sr_format_bytes(1024ULL * 1024ULL * 1024ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "1.00 GB") == 0);
+    sr_format_bytes(2ULL * 1024ULL * 1024ULL * 1024ULL, bbuf, sizeof(bbuf));
+    assert(strcmp(bbuf, "2.00 GB") == 0);
+    char small_bbuf[4];
+    sr_format_bytes(2048, small_bbuf, sizeof(small_bbuf));
+    assert(strlen(small_bbuf) < sizeof(small_bbuf));
+    sr_format_bytes(1024, NULL, 10);
+    sr_format_bytes(1024, bbuf, 0);
+
+    assert(strcmp(sr_capture_source_label(SR_SOURCE_SCREEN), "Entire Screen") == 0);
+    assert(strcmp(sr_capture_source_label(SR_SOURCE_WINDOW), "App Window") == 0);
+    assert(strcmp(sr_capture_source_label(SR_SOURCE_BROWSER), "Browser Tab / Window") == 0);
+    assert(strcmp(sr_capture_source_label(SR_SOURCE_REGION), "Select Area") == 0);
+    assert(strcmp(sr_capture_source_label((SrCaptureSource)-1), "Screen") == 0);
+    assert(strcmp(sr_capture_source_label((SrCaptureSource)99), "Screen") == 0);
 
     char fname[128];
     sr_make_default_mp4_filename(SR_SOURCE_SCREEN, fname, sizeof(fname));
@@ -663,9 +724,18 @@ static void test_shortcuts_and_formatting(void) {
     assert(strcmp(loaded.toggle_record, "F8") == 0);
     unlink(tmp_conf);
 
-    /* Duplicate bindings and empty bindings must be rejected */
+    /* Duplicate bindings and empty bindings must be rejected on save & load */
     snprintf(loaded.toggle_pause, sizeof(loaded.toggle_pause), "f8");
     assert(sr_shortcuts_validate_no_duplicates(&loaded) == false);
+    assert(sr_shortcuts_save(tmp_conf, &loaded) == false);
+
+    FILE *dup_fp = fopen(tmp_conf, "w");
+    assert(dup_fp != NULL);
+    fputs("toggle_record=F7\ntoggle_pause=f7\n", dup_fp);
+    fclose(dup_fp);
+    assert(sr_shortcuts_load(tmp_conf, &loaded) == false);
+    assert(strcmp(loaded.toggle_record, "F9") == 0);
+    unlink(tmp_conf);
 
     loaded.toggle_pause[0] = '\0';
     assert(sr_shortcuts_validate_no_duplicates(&loaded) == false);

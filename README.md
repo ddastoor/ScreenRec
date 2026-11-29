@@ -8,7 +8,7 @@ Natively compiled **C11 + GTK3** screen recording application for **Debian-based
 - **Broad Multi-Distro Debian Compatibility**:
   - **Pre-`t64` & `t64` ABI Safe**: `DEBIAN/control` depends on concrete universal Debian packages (`libc6, libgtk-3-bin, libx11-6, ffmpeg, x11-utils, pulseaudio-utils`) with zero `|` OR-alternates, working seamlessly across Debian 12/13, Ubuntu 22.04/24.04+, Mint, MX Linux, Pop!_OS, and KDE Discover (`aptcc`).
   - **systemd & Non-systemd Support**: Works on both `systemd` distros (Debian, Ubuntu, Mint, Pop!_OS) and `SysVinit` / `elogind` distros (MX Linux, Devuan, antiX).
-- **1-Click GUI Installation & Launch (Zero Command Line Needed)**: Double-click `screenrec_2.2.1_amd64.deb` in **GNOME Software**, **KDE Discover**, **GDebi**, **MintInstall**, or **MX Package Installer**, then launch directly from the installer's **Open** button or your desktop **Application Menu**.
+- **1-Click GUI Installation & Launch (Zero Command Line Needed)**: Double-click `screenrec_2.3.0_amd64.deb` in **GNOME Software**, **KDE Discover**, **GDebi**, **MintInstall**, or **MX Package Installer**, then launch directly from the installer's **Open** button or your desktop **Application Menu**.
 - **Automatic Wayland & X11 Detection on GUI Startup**: Probes `/run/user/$UID/wayland-*`, `/tmp/.X11-unix/X*`, `systemctl --user`, and `loginctl`/`elogind` before `gtk_init_check`—even when launched from GUI menus with blank environment variables.
 - **Flexible Capture Targets**: Record **Entire Screen**, **Application Window**, **Browser Tab / Window**, or **Select Area** (mouse-selected rectangular screen region via `org.freedesktop.portal.ScreenCast` + PipeWire on Wayland with FFmpeg `crop`, or `libX11` / Cairo drag selector + `x11grab` on X11).
 - **System Audio + Microphone**: Record desktop/system audio (`.monitor` sink), optionally mix microphone voiceover (`amix`), or record silent video.
@@ -18,11 +18,11 @@ Natively compiled **C11 + GTK3** screen recording application for **Debian-based
 
 ## Installing on Debian-Based Distros (GUI — No Terminal Needed)
 
-1. Download **`screenrec_2.2.1_amd64.deb`** from **GitHub Releases** (or the companion web download panel).
-2. Double-click `screenrec_2.2.1_amd64.deb` in your file manager to open your distro's **GUI Package Installer** and click **Install**.
+1. Download **`screenrec_2.3.0_amd64.deb`** from **GitHub Releases** (or the companion web download panel).
+2. Double-click `screenrec_2.3.0_amd64.deb` in your file manager to open your distro's **GUI Package Installer** and click **Install**.
 3. Click **Open / Launch** inside the installer, or launch **ScreenRec** from your desktop **Application Menu** (*Sound & Video* / *Multimedia*).
 
-*(Optional CLI alternative: `sudo apt install ./screenrec_2.2.1_amd64.deb`)*
+*(Optional CLI alternative: `sudo apt install ./screenrec_2.3.0_amd64.deb`)*
 
 ## Building & Running the Automated Test Suite
 
@@ -30,7 +30,7 @@ Natively compiled **C11 + GTK3** screen recording application for **Debian-based
 # Compile native C11 + GTK3 binary and run C unit tests + headless Xvfb GTK3 & MP4 self-test
 make -C native test
 
-# Build dist-deb/screenrec_2.2.1_amd64.deb
+# Build dist-deb/screenrec_2.3.0_amd64.deb
 npm run build:deb
 
 # Run full repository test suite (native ELF verification, multi-distro .deb inspection, API & logic tests)

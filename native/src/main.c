@@ -30,6 +30,7 @@
 
 typedef enum {
     APP_STATE_IDLE = 0,
+    APP_STATE_COUNTDOWN,
     APP_STATE_RECORDING,
     APP_STATE_PAUSED,
     APP_STATE_FINALIZING
@@ -46,6 +47,12 @@ typedef struct {
     bool              system_audio;
     bool              mic_audio;
     bool              include_cursor;
+    int               countdown_seconds;
+    int               countdown_remaining;
+    guint             countdown_source_id;
+    bool              has_unsaved_recording;
+    uint64_t          unsaved_mp4_bytes;
+    int               unsaved_duration_seconds;
     SrRegionRect      selected_region;
     SrRegionRect      cli_test_region;
 
@@ -86,6 +93,9 @@ typedef struct {
     bool              is_maximized;
     GtkWidget        *display_badge_label;
     GtkWidget        *display_detail_label;
+    GtkWidget        *display_detail_revealer;
+    GtkWidget        *btn_display_details;
+    GtkWidget        *workflow_step_label;
 
     GtkWidget        *btn_src_screen;
     GtkWidget        *btn_src_window;
@@ -94,6 +104,7 @@ typedef struct {
     GtkWidget        *window_picker_box;
     GtkWidget        *window_combo;
     GtkWidget        *window_refresh_btn;
+    GtkWidget        *window_hint_label;
     GtkWidget        *region_picker_box;
     GtkWidget        *region_summary_label;
     GtkWidget        *btn_pick_region;
@@ -103,6 +114,7 @@ typedef struct {
     GtkWidget        *chk_mic_audio;
     GtkWidget        *mic_combo;
     GtkWidget        *chk_cursor;
+    GtkWidget        *chk_countdown;
 
     GtkWidget        *lbl_sys_shortcut;
     GtkWidget        *lbl_mic_shortcut;
@@ -113,6 +125,10 @@ typedef struct {
     GtkWidget        *status_label;
     GtkWidget        *saved_box;
     GtkWidget        *saved_path_label;
+    GtkWidget        *btn_save_again;
+    GtkWidget        *btn_discard_temp;
+    GtkWidget        *btn_play_saved;
+    GtkWidget        *btn_open_folder;
 
 #ifdef GDK_WINDOWING_X11
     int               x11_keycode_record;
@@ -125,11 +141,19 @@ typedef struct {
 static void start_or_stop_recording(ScreenRecApp *app);
 static void pause_or_resume_recording(ScreenRecApp *app);
 static void update_ui_state(ScreenRecApp *app);
+static void cancel_countdown(ScreenRecApp *app, bool show_canceled_status);
+static gboolean on_countdown_tick(gpointer user_data);
+static bool launch_recording_pipeline(ScreenRecApp *app);
+static void on_countdown_toggled(GtkToggleButton *b, gpointer user_data);
+static void on_display_details_toggled(GtkToggleButton *b, gpointer user_data);
+static void on_save_again_clicked(GtkButton *b, gpointer user_data);
+static void on_discard_temp_clicked(GtkButton *b, gpointer user_data);
+static void on_play_saved_clicked(GtkButton *b, gpointer user_data);
 
 static const char *APP_CSS =
     "window { background-color: #f8fafc; }"
-    ".sr-card { background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px 16px; }"
-    ".sr-banner { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 10px 14px; }"
+    ".sr-card { background-color: #ffffff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px 14px; }"
+    ".sr-banner { background-color: #ffffff; border: 1px solid #cbd5e1; border-radius: 10px; padding: 8px 12px; }"
     ".sr-title { font-weight: 700; font-size: 15px; color: #0f172a; }"
     ".sr-section { font-weight: 700; font-size: 12px; color: #334155; }"
     ".sr-muted { font-size: 12px; color: #64748b; }"
@@ -223,11 +247,6 @@ static void refresh_x11_window_list(ScreenRecApp *app) {
     app->filtered_count = 0;
 
     if (app->display_info.protocol != SR_PROTO_X11) {
-        gtk_combo_box_text_append_text(
-            GTK_COMBO_BOX_TEXT(app->window_combo),
-            "Native OS Wayland Window Picker opens on Start"
-        );
-        gtk_combo_box_set_active(GTK_COMBO_BOX(app->window_combo), 0);
         return;
     }
 
@@ -610,13 +629,27 @@ static bool copy_file_bytes(const char *src, const char *dst) {
 static void prompt_save_mp4_dialog(ScreenRecApp *app) {
     struct stat st;
     if (stat(app->temp_mp4_path, &st) != 0 || st.st_size < 64) {
+        app->has_unsaved_recording    = false;
+        app->unsaved_mp4_bytes        = 0;
+        app->unsaved_duration_seconds = 0;
+        gtk_widget_hide(app->saved_box);
         gtk_label_set_text(
             GTK_LABEL(app->status_label),
             "Recording ended before MP4 video frames could be written."
         );
         unlink(app->temp_mp4_path);
+        app->temp_mp4_path[0] = '\0';
+        update_ui_state(app);
         return;
     }
+
+    app->unsaved_mp4_bytes        = (uint64_t)st.st_size;
+    app->unsaved_duration_seconds = app->elapsed_seconds > 0 ? app->elapsed_seconds : 1;
+
+    char size_buf[32];
+    char dur_buf[32];
+    sr_format_bytes(app->unsaved_mp4_bytes, size_buf, sizeof(size_buf));
+    sr_format_duration(app->unsaved_duration_seconds, dur_buf, sizeof(dur_buf));
 
     char default_name[128];
     sr_make_default_mp4_filename(app->source, default_name, sizeof(default_name));
@@ -664,19 +697,43 @@ static void prompt_save_mp4_dialog(ScreenRecApp *app) {
                 }
             }
 
+            app->temp_mp4_path[0]    = '\0';
+            app->has_unsaved_recording = false;
             snprintf(app->last_saved_mp4_path, sizeof(app->last_saved_mp4_path), "%s", final_path);
-            char msg[600];
-            snprintf(msg, sizeof(msg), "Saved MP4: %s", final_path);
+
+            gchar *base = g_path_get_basename(final_path);
+            char msg[640];
+            snprintf(msg, sizeof(msg), "Saved: %s (%s · %s)", base ? base : final_path, size_buf, dur_buf);
+            g_free(base);
+
             gtk_label_set_text(GTK_LABEL(app->saved_path_label), msg);
-            gtk_widget_show_all(app->saved_box);
-            gtk_label_set_text(GTK_LABEL(app->status_label), "MP4 file saved successfully.");
+            gtk_widget_hide(app->btn_save_again);
+            gtk_widget_hide(app->btn_discard_temp);
+            gtk_widget_show(app->btn_play_saved);
+            gtk_widget_show(app->btn_open_folder);
+            gtk_widget_show(app->saved_path_label);
+            gtk_widget_show(app->saved_box);
+            gtk_label_set_text(GTK_LABEL(app->status_label), "MP4 saved — play video or open folder below.");
         }
     } else {
-        unlink(app->temp_mp4_path);
-        gtk_label_set_text(GTK_LABEL(app->status_label), "Recording discarded.");
+        app->has_unsaved_recording = true;
+        char msg[160];
+        snprintf(msg, sizeof(msg), "Unsaved MP4 ready (%s · %s)", size_buf, dur_buf);
+        gtk_label_set_text(GTK_LABEL(app->saved_path_label), msg);
+        gtk_widget_hide(app->btn_play_saved);
+        gtk_widget_hide(app->btn_open_folder);
+        gtk_widget_show(app->btn_save_again);
+        gtk_widget_show(app->btn_discard_temp);
+        gtk_widget_show(app->saved_path_label);
+        gtk_widget_show(app->saved_box);
+        gtk_label_set_text(
+            GTK_LABEL(app->status_label),
+            "Save canceled — your MP4 is kept safely. Click 'Save MP4 As...' or 'Discard'."
+        );
     }
 
     g_object_unref(native);
+    update_ui_state(app);
 }
 
 typedef struct {
@@ -794,7 +851,7 @@ static gboolean region_overlay_draw(GtkWidget *widget, cairo_t *cr, gpointer use
     /* Top instruction banner */
     const char *msg = ctx->hint_msg[0]
                           ? ctx->hint_msg
-                          : "Click and drag to select recording area  ·  Esc or Right-Click to cancel";
+                          : "Drag to frame recording area  ·  Release to confirm  ·  Esc or Right-Click to cancel";
     cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
     cairo_set_font_size(cr, 13.0);
     cairo_text_extents_t mext;
@@ -980,7 +1037,7 @@ static bool open_region_selection_overlay(ScreenRecApp *app, SrRegionRect *out_r
     region_overlay_cleanup(&ctx);
 
     gtk_widget_show_all(app->window);
-    if (app->saved_box && !app->last_saved_mp4_path[0]) {
+    if (app->saved_box && !app->last_saved_mp4_path[0] && !app->has_unsaved_recording) {
         gtk_widget_hide(app->saved_box);
     }
     update_ui_state(app);
@@ -1410,47 +1467,24 @@ static bool start_x11_recording(ScreenRecApp *app, SrCaptureConfig *cfg) {
     return true;
 }
 
-static void start_or_stop_recording(ScreenRecApp *app) {
-    if (app->state == APP_STATE_FINALIZING) return;
-
-    if (app->state == APP_STATE_RECORDING || app->state == APP_STATE_PAUSED) {
-        if (app->state == APP_STATE_PAUSED) {
-            if (app->gst_pid > 0) kill(app->gst_pid, SIGCONT);
-            if (app->ffmpeg_pid > 0) kill(app->ffmpeg_pid, SIGCONT);
-        }
-
-        app->state = APP_STATE_FINALIZING;
-        update_ui_state(app);
-        gtk_label_set_text(GTK_LABEL(app->status_label), "Finalizing H.264/AAC MP4 container...");
-
-        cancel_finalize_watchdog(app);
-        app->finalize_watchdog_id = g_timeout_add(800, on_finalize_watchdog_tick, app);
-
-        if (app->gst_pid > 0) {
-            /* -e (--eos-on-shutdown) causes gst-launch-1.0 to emit EOS and close pipe:0 cleanly */
-            kill(app->gst_pid, SIGINT);
-        } else if (app->ffmpeg_stdin_fd >= 0) {
-            ssize_t _w = write(app->ffmpeg_stdin_fd, "q\n", 2);
-            (void)_w;
-            close_fd_safe(&app->ffmpeg_stdin_fd);
-        } else if (app->ffmpeg_pid > 0) {
-            kill(app->ffmpeg_pid, SIGINT);
-        }
-        return;
-    }
-
-    /* Ensure region is selected when in SR_SOURCE_REGION mode */
-    if (app->source == SR_SOURCE_REGION && !app->selected_region.valid) {
-        if (app->cli_test_region.valid) {
-            app->selected_region = app->cli_test_region;
-        } else if (!open_region_selection_overlay(app, &app->selected_region)) {
-            gtk_label_set_text(GTK_LABEL(app->status_label), "Area selection canceled.");
-            return;
+static void cancel_countdown(ScreenRecApp *app, bool show_canceled_status) {
+    if (!app) return;
+    remove_source_safe(&app->countdown_source_id);
+    app->countdown_remaining = 0;
+    if (app->state == APP_STATE_COUNTDOWN) {
+        app->state = APP_STATE_IDLE;
+        if (show_canceled_status && app->status_label) {
+            gtk_label_set_text(GTK_LABEL(app->status_label), "Countdown canceled.");
         }
         update_ui_state(app);
     }
+}
 
+static bool launch_recording_pipeline(ScreenRecApp *app) {
     app->last_capture_error[0] = '\0';
+    app->has_unsaved_recording = false;
+    app->unsaved_mp4_bytes     = 0;
+    app->last_saved_mp4_path[0] = '\0';
     remove_source_safe(&app->ff_stderr_watch_id);
     remove_source_safe(&app->gst_stderr_watch_id);
     close_fd_safe(&app->ff_stderr_fd);
@@ -1521,7 +1555,92 @@ static void start_or_stop_recording(ScreenRecApp *app) {
             );
         }
         update_ui_state(app);
+        return true;
     }
+
+    app->state = APP_STATE_IDLE;
+    update_ui_state(app);
+    return false;
+}
+
+static gboolean on_countdown_tick(gpointer user_data) {
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    if (app->state != APP_STATE_COUNTDOWN) {
+        app->countdown_source_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+
+    app->countdown_remaining--;
+    if (app->countdown_remaining > 0) {
+        update_ui_state(app);
+        return G_SOURCE_CONTINUE;
+    }
+
+    app->countdown_source_id = 0;
+    launch_recording_pipeline(app);
+    return G_SOURCE_REMOVE;
+}
+
+static void start_or_stop_recording(ScreenRecApp *app) {
+    if (app->state == APP_STATE_FINALIZING) return;
+
+    if (app->state == APP_STATE_COUNTDOWN) {
+        cancel_countdown(app, true);
+        return;
+    }
+
+    if (app->state == APP_STATE_RECORDING || app->state == APP_STATE_PAUSED) {
+        if (app->state == APP_STATE_PAUSED) {
+            if (app->gst_pid > 0) kill(app->gst_pid, SIGCONT);
+            if (app->ffmpeg_pid > 0) kill(app->ffmpeg_pid, SIGCONT);
+        }
+
+        app->state = APP_STATE_FINALIZING;
+        update_ui_state(app);
+        gtk_label_set_text(GTK_LABEL(app->status_label), "Finalizing H.264/AAC MP4 container...");
+
+        cancel_finalize_watchdog(app);
+        app->finalize_watchdog_id = g_timeout_add(800, on_finalize_watchdog_tick, app);
+
+        if (app->gst_pid > 0) {
+            /* -e (--eos-on-shutdown) causes gst-launch-1.0 to emit EOS and close pipe:0 cleanly */
+            kill(app->gst_pid, SIGINT);
+        } else if (app->ffmpeg_stdin_fd >= 0) {
+            ssize_t _w = write(app->ffmpeg_stdin_fd, "q\n", 2);
+            (void)_w;
+            close_fd_safe(&app->ffmpeg_stdin_fd);
+        } else if (app->ffmpeg_pid > 0) {
+            kill(app->ffmpeg_pid, SIGINT);
+        }
+        return;
+    }
+
+    /* Ensure region is selected when in SR_SOURCE_REGION mode */
+    if (app->source == SR_SOURCE_REGION && !app->selected_region.valid) {
+        if (app->cli_test_region.valid) {
+            app->selected_region = app->cli_test_region;
+        } else if (!open_region_selection_overlay(app, &app->selected_region)) {
+            gtk_label_set_text(GTK_LABEL(app->status_label), "Area selection canceled.");
+            return;
+        }
+        update_ui_state(app);
+    }
+
+    if (app->countdown_seconds > 0) {
+        remove_source_safe(&app->countdown_source_id);
+        app->state               = APP_STATE_COUNTDOWN;
+        app->countdown_remaining = app->countdown_seconds;
+        gtk_widget_hide(app->saved_box);
+        gtk_label_set_text(
+            GTK_LABEL(app->status_label),
+            "Countdown active — switch to your target window or click Cancel."
+        );
+        update_ui_state(app);
+        app->countdown_source_id = g_timeout_add_seconds(1, on_countdown_tick, app);
+        return;
+    }
+
+    launch_recording_pipeline(app);
 }
 
 static void pause_or_resume_recording(ScreenRecApp *app) {
@@ -1541,8 +1660,10 @@ static void pause_or_resume_recording(ScreenRecApp *app) {
 }
 
 static void update_ui_state(ScreenRecApp *app) {
-    bool idle = (app->state == APP_STATE_IDLE);
+    bool idle       = (app->state == APP_STATE_IDLE);
+    bool countdown  = (app->state == APP_STATE_COUNTDOWN);
     bool busy_final = (app->state == APP_STATE_FINALIZING);
+    bool active_rec = (app->state == APP_STATE_RECORDING || app->state == APP_STATE_PAUSED);
 
     gtk_widget_set_sensitive(app->btn_src_screen, idle);
     gtk_widget_set_sensitive(app->btn_src_window, idle);
@@ -1556,12 +1677,34 @@ static void update_ui_state(ScreenRecApp *app) {
     gtk_widget_set_sensitive(app->chk_mic_audio, idle);
     gtk_widget_set_sensitive(app->mic_combo, idle && app->mic_audio);
     gtk_widget_set_sensitive(app->chk_cursor, idle);
+    gtk_widget_set_sensitive(app->chk_countdown, idle);
+
+    gtk_widget_set_visible(app->mic_combo, app->mic_audio);
 
     if (app->source == SR_SOURCE_WINDOW || app->source == SR_SOURCE_BROWSER) {
-        gtk_widget_show_all(app->window_picker_box);
+        if (app->display_info.protocol == SR_PROTO_WAYLAND) {
+            gtk_widget_hide(app->window_combo);
+            gtk_widget_hide(app->window_refresh_btn);
+            gtk_label_set_text(
+                GTK_LABEL(app->window_hint_label),
+                app->source == SR_SOURCE_BROWSER
+                    ? "Your system Wayland dialog will let you choose the browser window on Start."
+                    : "Your system Wayland dialog will let you choose the application window on Start."
+            );
+            gtk_widget_show(app->window_hint_label);
+        } else {
+            gtk_widget_hide(app->window_hint_label);
+            gtk_widget_show(app->window_combo);
+            gtk_widget_show(app->window_refresh_btn);
+        }
+        gtk_widget_show(app->window_picker_box);
         gtk_widget_hide(app->region_picker_box);
     } else if (app->source == SR_SOURCE_REGION) {
         gtk_widget_hide(app->window_picker_box);
+        gtk_button_set_label(
+            GTK_BUTTON(app->btn_pick_region),
+            app->selected_region.valid ? "Redraw Area..." : "Draw Area..."
+        );
         if (app->selected_region.valid) {
             char rbuf[96];
             snprintf(
@@ -1577,7 +1720,7 @@ static void update_ui_state(ScreenRecApp *app) {
         } else {
             gtk_label_set_text(
                 GTK_LABEL(app->region_summary_label),
-                "No area selected — click 'Select Area on Screen' or drag on Start"
+                "No area drawn — click 'Draw Area...' or start to select"
             );
         }
         gtk_widget_show_all(app->region_picker_box);
@@ -1593,27 +1736,80 @@ static void update_ui_state(ScreenRecApp *app) {
     format_accel_human(app->shortcuts.toggle_mic, k_mic, sizeof(k_mic));
     format_accel_human(app->shortcuts.toggle_cursor, k_cur, sizeof(k_cur));
 
+    char step_buf[160];
+    if (countdown) {
+        snprintf(
+            step_buf,
+            sizeof(step_buf),
+            "Step 2 of 3: Starting in %ds... (press %s or Cancel to abort)",
+            app->countdown_remaining,
+            k_rec
+        );
+    } else if (app->state == APP_STATE_RECORDING) {
+        snprintf(
+            step_buf,
+            sizeof(step_buf),
+            "Step 2 of 3: Recording %s  ->  Step 3: Save MP4",
+            sr_capture_source_label(app->source)
+        );
+    } else if (app->state == APP_STATE_PAUSED) {
+        snprintf(
+            step_buf,
+            sizeof(step_buf),
+            "Step 2 of 3: Paused (%s)  ->  Resume or Stop to Save MP4",
+            sr_capture_source_label(app->source)
+        );
+    } else if (busy_final) {
+        snprintf(step_buf, sizeof(step_buf), "Step 3 of 3: Finalizing MP4 video...");
+    } else if (app->has_unsaved_recording) {
+        snprintf(step_buf, sizeof(step_buf), "Step 3 of 3: Unsaved MP4 ready — save or discard below");
+    } else {
+        snprintf(
+            step_buf,
+            sizeof(step_buf),
+            "Step 1 of 3: Choose target & audio (%s)  ->  2. Record  ->  3. Save MP4",
+            sr_capture_source_label(app->source)
+        );
+    }
+    gtk_label_set_text(GTK_LABEL(app->workflow_step_label), step_buf);
+
     char rec_label[96];
     GtkStyleContext *rec_ctx = gtk_widget_get_style_context(app->btn_record);
     if (idle) {
-        snprintf(rec_label, sizeof(rec_label), "●  Start Recording (%s)", k_rec);
+        if (app->source == SR_SOURCE_REGION) {
+            snprintf(
+                rec_label,
+                sizeof(rec_label),
+                app->selected_region.valid ? "●  Start Recording Area (%s)" : "●  Select Area & Record (%s)",
+                k_rec
+            );
+        } else {
+            snprintf(rec_label, sizeof(rec_label), "●  Start Recording (%s)", k_rec);
+        }
         gtk_style_context_remove_class(rec_ctx, "sr-stop-btn");
         gtk_style_context_add_class(rec_ctx, "sr-rec-btn");
         gtk_widget_set_sensitive(app->btn_record, TRUE);
         gtk_widget_set_sensitive(app->btn_pause, FALSE);
-        char idle_pause[64];
-        snprintf(idle_pause, sizeof(idle_pause), "Pause (%s)", k_pause);
-        gtk_button_set_label(GTK_BUTTON(app->btn_pause), idle_pause);
+        gtk_widget_hide(app->btn_pause);
+    } else if (countdown) {
+        snprintf(rec_label, sizeof(rec_label), "Cancel Countdown (%ds)", app->countdown_remaining);
+        gtk_style_context_remove_class(rec_ctx, "sr-rec-btn");
+        gtk_style_context_add_class(rec_ctx, "sr-stop-btn");
+        gtk_widget_set_sensitive(app->btn_record, TRUE);
+        gtk_widget_set_sensitive(app->btn_pause, FALSE);
+        gtk_widget_hide(app->btn_pause);
     } else if (busy_final) {
         snprintf(rec_label, sizeof(rec_label), "Encoding MP4...");
         gtk_widget_set_sensitive(app->btn_record, FALSE);
         gtk_widget_set_sensitive(app->btn_pause, FALSE);
-    } else {
+        gtk_widget_hide(app->btn_pause);
+    } else if (active_rec) {
         snprintf(rec_label, sizeof(rec_label), "■  Stop & Save MP4 (%s)", k_rec);
         gtk_style_context_remove_class(rec_ctx, "sr-rec-btn");
         gtk_style_context_add_class(rec_ctx, "sr-stop-btn");
         gtk_widget_set_sensitive(app->btn_record, TRUE);
         gtk_widget_set_sensitive(app->btn_pause, TRUE);
+        gtk_widget_show(app->btn_pause);
 
         char pause_lbl[64];
         snprintf(
@@ -1681,12 +1877,57 @@ static void on_sys_audio_toggled(GtkToggleButton *b, gpointer user_data) {
 static void on_mic_audio_toggled(GtkToggleButton *b, gpointer user_data) {
     ScreenRecApp *app = (ScreenRecApp *)user_data;
     app->mic_audio = gtk_toggle_button_get_active(b);
-    gtk_widget_set_sensitive(app->mic_combo, app->mic_audio && app->state == APP_STATE_IDLE);
+    update_ui_state(app);
 }
 
 static void on_cursor_toggled(GtkToggleButton *b, gpointer user_data) {
     ScreenRecApp *app = (ScreenRecApp *)user_data;
     app->include_cursor = gtk_toggle_button_get_active(b);
+}
+
+static void on_countdown_toggled(GtkToggleButton *b, gpointer user_data) {
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    app->countdown_seconds = gtk_toggle_button_get_active(b) ? 3 : 0;
+}
+
+static void on_display_details_toggled(GtkToggleButton *b, gpointer user_data) {
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    gboolean open = gtk_toggle_button_get_active(b);
+    gtk_revealer_set_reveal_child(GTK_REVEALER(app->display_detail_revealer), open);
+    gtk_button_set_label(GTK_BUTTON(app->btn_display_details), open ? "Hide Details" : "Details");
+}
+
+static void on_save_again_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    if (app->state != APP_STATE_IDLE || !app->has_unsaved_recording) return;
+    prompt_save_mp4_dialog(app);
+}
+
+static void on_discard_temp_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    if (app->temp_mp4_path[0]) {
+        unlink(app->temp_mp4_path);
+        app->temp_mp4_path[0] = '\0';
+    }
+    app->has_unsaved_recording    = false;
+    app->unsaved_mp4_bytes        = 0;
+    app->unsaved_duration_seconds = 0;
+    gtk_widget_hide(app->saved_box);
+    gtk_label_set_text(GTK_LABEL(app->status_label), "Unsaved recording discarded.");
+    update_ui_state(app);
+}
+
+static void on_play_saved_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    if (!app->last_saved_mp4_path[0]) return;
+    gchar *uri = g_filename_to_uri(app->last_saved_mp4_path, NULL, NULL);
+    if (uri) {
+        gtk_show_uri_on_window(GTK_WINDOW(app->window), uri, GDK_CURRENT_TIME, NULL);
+        g_free(uri);
+    }
 }
 
 static void on_record_clicked(GtkButton *b, gpointer user_data) {
@@ -1703,13 +1944,15 @@ static void on_open_saved_folder_clicked(GtkButton *b, gpointer user_data) {
     (void)b;
     ScreenRecApp *app = (ScreenRecApp *)user_data;
     if (!app->last_saved_mp4_path[0]) return;
-    char dir[512];
-    snprintf(dir, sizeof(dir), "%s", app->last_saved_mp4_path);
-    char *slash = strrchr(dir, '/');
-    if (slash) *slash = '\0';
-    char uri[600];
-    snprintf(uri, sizeof(uri), "file://%s", dir);
-    gtk_show_uri_on_window(GTK_WINDOW(app->window), uri, GDK_CURRENT_TIME, NULL);
+    gchar *dir = g_path_get_dirname(app->last_saved_mp4_path);
+    if (dir) {
+        gchar *uri = g_filename_to_uri(dir, NULL, NULL);
+        if (uri) {
+            gtk_show_uri_on_window(GTK_WINDOW(app->window), uri, GDK_CURRENT_TIME, NULL);
+            g_free(uri);
+        }
+        g_free(dir);
+    }
 }
 
 static bool accel_matches_event(const char *accel, GdkEventKey *ev) {
@@ -2022,27 +2265,39 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_window_set_titlebar(GTK_WINDOW(app->window), app->header_bar);
     g_signal_connect(app->window, "window-state-event", G_CALLBACK(on_window_state_event), app);
 
-    GtkWidget *root_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_margin_start(root_box, 16);
-    gtk_widget_set_margin_end(root_box, 16);
-    gtk_widget_set_margin_top(root_box, 14);
-    gtk_widget_set_margin_bottom(root_box, 14);
+    GtkWidget *root_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    gtk_widget_set_margin_start(root_box, 14);
+    gtk_widget_set_margin_end(root_box, 14);
+    gtk_widget_set_margin_top(root_box, 10);
+    gtk_widget_set_margin_bottom(root_box, 12);
     gtk_container_add(GTK_CONTAINER(app->window), root_box);
 
-    /* Startup Display Server Auto-Detection Banner */
-    GtkWidget *banner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    /* Compact Environment Strip + Collapsible Technical Details + 3-Step Workflow Label */
+    GtkWidget *banner = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
     gtk_style_context_add_class(gtk_widget_get_style_context(banner), "sr-banner");
 
+    GtkWidget *banner_top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     char badge_text[220];
     snprintf(
         badge_text,
         sizeof(badge_text),
-        "Auto-Detected Display Server: %s",
+        "Display: %s",
         app->display_info.label
     );
     app->display_badge_label = gtk_label_new(badge_text);
     gtk_widget_set_halign(app->display_badge_label, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(app->display_badge_label), "sr-section");
+
+    app->btn_display_details = gtk_toggle_button_new_with_label("Details");
+    g_signal_connect(app->btn_display_details, "toggled", G_CALLBACK(on_display_details_toggled), app);
+
+    gtk_box_pack_start(GTK_BOX(banner_top), app->display_badge_label, TRUE, TRUE, 0);
+    gtk_box_pack_end(GTK_BOX(banner_top), app->btn_display_details, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(banner), banner_top, FALSE, FALSE, 0);
+
+    app->display_detail_revealer = gtk_revealer_new();
+    gtk_revealer_set_transition_type(GTK_REVEALER(app->display_detail_revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+    gtk_revealer_set_reveal_child(GTK_REVEALER(app->display_detail_revealer), FALSE);
 
     char detail_text[320];
     snprintf(
@@ -2056,13 +2311,19 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_widget_set_halign(app->display_detail_label, GTK_ALIGN_START);
     gtk_label_set_ellipsize(GTK_LABEL(app->display_detail_label), PANGO_ELLIPSIZE_END);
     gtk_style_context_add_class(gtk_widget_get_style_context(app->display_detail_label), "sr-muted");
+    gtk_container_add(GTK_CONTAINER(app->display_detail_revealer), app->display_detail_label);
+    gtk_box_pack_start(GTK_BOX(banner), app->display_detail_revealer, FALSE, FALSE, 0);
 
-    gtk_box_pack_start(GTK_BOX(banner), app->display_badge_label, FALSE, FALSE, 0);
-    gtk_box_pack_start(GTK_BOX(banner), app->display_detail_label, FALSE, FALSE, 0);
+    app->workflow_step_label = gtk_label_new("Step 1 of 3: Choose target & audio  ->  2. Record  ->  3. Save MP4");
+    gtk_widget_set_halign(app->workflow_step_label, GTK_ALIGN_START);
+    gtk_label_set_ellipsize(GTK_LABEL(app->workflow_step_label), PANGO_ELLIPSIZE_END);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->workflow_step_label), "sr-muted");
+    gtk_box_pack_start(GTK_BOX(banner), app->workflow_step_label, FALSE, FALSE, 0);
+
     gtk_box_pack_start(GTK_BOX(root_box), banner, FALSE, FALSE, 0);
 
     /* Card 1: Capture Source */
-    GtkWidget *src_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *src_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(src_card), "sr-card");
 
     GtkWidget *src_hdr = gtk_label_new("1. Capture Target");
@@ -2107,24 +2368,32 @@ static void build_gtk_ui(ScreenRecApp *app) {
     app->window_picker_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_no_show_all(app->window_picker_box, TRUE);
     app->window_combo      = gtk_combo_box_text_new();
+    gtk_widget_set_no_show_all(app->window_combo, TRUE);
     gtk_widget_set_hexpand(app->window_combo, TRUE);
     app->window_refresh_btn = gtk_button_new_with_label("Refresh");
+    gtk_widget_set_no_show_all(app->window_refresh_btn, TRUE);
     g_signal_connect(app->window_refresh_btn, "clicked", G_CALLBACK(on_refresh_windows_clicked), app);
-    gtk_widget_show(app->window_combo);
-    gtk_widget_show(app->window_refresh_btn);
+    app->window_hint_label = gtk_label_new(
+        "Your system Wayland dialog will let you choose the application window on Start."
+    );
+    gtk_widget_set_no_show_all(app->window_hint_label, TRUE);
+    gtk_widget_set_halign(app->window_hint_label, GTK_ALIGN_START);
+    gtk_label_set_ellipsize(GTK_LABEL(app->window_hint_label), PANGO_ELLIPSIZE_END);
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->window_hint_label), "sr-muted");
     gtk_box_pack_start(GTK_BOX(app->window_picker_box), app->window_combo, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(app->window_picker_box), app->window_refresh_btn, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(app->window_picker_box), app->window_hint_label, TRUE, TRUE, 0);
     gtk_box_pack_start(GTK_BOX(src_card), app->window_picker_box, FALSE, FALSE, 0);
 
     app->region_picker_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     gtk_widget_set_no_show_all(app->region_picker_box, TRUE);
     app->region_summary_label = gtk_label_new(
-        "No area selected — click 'Select Area on Screen' or drag on Start"
+        "No area drawn — click 'Draw Area...' or start to select"
     );
     gtk_widget_set_halign(app->region_summary_label, GTK_ALIGN_START);
     gtk_label_set_ellipsize(GTK_LABEL(app->region_summary_label), PANGO_ELLIPSIZE_END);
     gtk_style_context_add_class(gtk_widget_get_style_context(app->region_summary_label), "sr-muted");
-    app->btn_pick_region  = gtk_button_new_with_label("Select Area on Screen");
+    app->btn_pick_region  = gtk_button_new_with_label("Draw Area...");
     app->btn_clear_region = gtk_button_new_with_label("Reset");
     g_signal_connect(app->btn_pick_region, "clicked", G_CALLBACK(on_pick_region_clicked), app);
     g_signal_connect(app->btn_clear_region, "clicked", G_CALLBACK(on_clear_region_clicked), app);
@@ -2138,11 +2407,11 @@ static void build_gtk_ui(ScreenRecApp *app) {
 
     gtk_box_pack_start(GTK_BOX(root_box), src_card, FALSE, FALSE, 0);
 
-    /* Card 2: Audio & Mouse Cursor Options */
-    GtkWidget *opt_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    /* Card 2: Audio, Mouse Pointer & Countdown Options */
+    GtkWidget *opt_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(opt_card), "sr-card");
 
-    GtkWidget *opt_hdr = gtk_label_new("2. Audio & Mouse Pointer Options");
+    GtkWidget *opt_hdr = gtk_label_new("2. Audio, Pointer & Delay Options");
     gtk_widget_set_halign(opt_hdr, GTK_ALIGN_START);
     gtk_style_context_add_class(gtk_widget_get_style_context(opt_hdr), "sr-section");
     gtk_box_pack_start(GTK_BOX(opt_card), opt_hdr, FALSE, FALSE, 0);
@@ -2158,7 +2427,7 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_box_pack_end(GTK_BOX(row_sys), app->lbl_sys_shortcut, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(opt_card), row_sys, FALSE, FALSE, 0);
 
-    /* Microphone Row + Device Selector */
+    /* Microphone Row + Device Selector (shown only when mic is enabled) */
     GtkWidget *row_mic = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
     app->chk_mic_audio = gtk_check_button_new_with_label("Record Microphone Voiceover");
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_mic_audio), app->mic_audio);
@@ -2170,6 +2439,7 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_box_pack_start(GTK_BOX(opt_card), row_mic, FALSE, FALSE, 0);
 
     app->mic_combo = gtk_combo_box_text_new();
+    gtk_widget_set_no_show_all(app->mic_combo, TRUE);
     for (int i = 0; i < app->audio_info.mic_count; i++) {
         gtk_combo_box_text_append_text(GTK_COMBO_BOX_TEXT(app->mic_combo), app->audio_info.mic_labels[i]);
     }
@@ -2188,10 +2458,16 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_box_pack_end(GTK_BOX(row_cur), app->lbl_cur_shortcut, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(opt_card), row_cur, FALSE, FALSE, 0);
 
+    /* Optional 3s Pre-Record Countdown Row */
+    app->chk_countdown = gtk_check_button_new_with_label("3s Countdown before recording");
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_countdown), app->countdown_seconds > 0);
+    g_signal_connect(app->chk_countdown, "toggled", G_CALLBACK(on_countdown_toggled), app);
+    gtk_box_pack_start(GTK_BOX(opt_card), app->chk_countdown, FALSE, FALSE, 0);
+
     gtk_box_pack_start(GTK_BOX(root_box), opt_card, FALSE, FALSE, 0);
 
     /* Card 3: Primary Recording Actions */
-    GtkWidget *act_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *act_card = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
     gtk_style_context_add_class(gtk_widget_get_style_context(act_card), "sr-card");
 
     GtkWidget *btn_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -2200,6 +2476,7 @@ static void build_gtk_ui(ScreenRecApp *app) {
     g_signal_connect(app->btn_record, "clicked", G_CALLBACK(on_record_clicked), app);
 
     app->btn_pause = gtk_button_new_with_label("Pause (F10)");
+    gtk_widget_set_no_show_all(app->btn_pause, TRUE);
     g_signal_connect(app->btn_pause, "clicked", G_CALLBACK(on_pause_clicked), app);
 
     gtk_box_pack_start(GTK_BOX(btn_row), app->btn_record, TRUE, TRUE, 0);
@@ -2212,17 +2489,33 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_style_context_add_class(gtk_widget_get_style_context(app->status_label), "sr-muted");
     gtk_box_pack_start(GTK_BOX(act_card), app->status_label, FALSE, FALSE, 0);
 
-    app->saved_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    app->saved_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
     gtk_widget_set_no_show_all(app->saved_box, TRUE);
     app->saved_path_label = gtk_label_new("");
     gtk_label_set_ellipsize(GTK_LABEL(app->saved_path_label), PANGO_ELLIPSIZE_MIDDLE);
     gtk_widget_set_halign(app->saved_path_label, GTK_ALIGN_START);
-    GtkWidget *btn_open_folder = gtk_button_new_with_label("Open Folder");
-    g_signal_connect(btn_open_folder, "clicked", G_CALLBACK(on_open_saved_folder_clicked), app);
+
+    app->btn_save_again   = gtk_button_new_with_label("Save MP4 As...");
+    app->btn_discard_temp = gtk_button_new_with_label("Discard");
+    app->btn_play_saved   = gtk_button_new_with_label("Play Video");
+    app->btn_open_folder  = gtk_button_new_with_label("Open Folder");
+
+    gtk_widget_set_no_show_all(app->btn_save_again, TRUE);
+    gtk_widget_set_no_show_all(app->btn_discard_temp, TRUE);
+    gtk_widget_set_no_show_all(app->btn_play_saved, TRUE);
+    gtk_widget_set_no_show_all(app->btn_open_folder, TRUE);
+
+    g_signal_connect(app->btn_save_again, "clicked", G_CALLBACK(on_save_again_clicked), app);
+    g_signal_connect(app->btn_discard_temp, "clicked", G_CALLBACK(on_discard_temp_clicked), app);
+    g_signal_connect(app->btn_play_saved, "clicked", G_CALLBACK(on_play_saved_clicked), app);
+    g_signal_connect(app->btn_open_folder, "clicked", G_CALLBACK(on_open_saved_folder_clicked), app);
+
     gtk_widget_show(app->saved_path_label);
-    gtk_widget_show(btn_open_folder);
     gtk_box_pack_start(GTK_BOX(app->saved_box), app->saved_path_label, TRUE, TRUE, 0);
-    gtk_box_pack_end(GTK_BOX(app->saved_box), btn_open_folder, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(app->saved_box), app->btn_open_folder, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(app->saved_box), app->btn_play_saved, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(app->saved_box), app->btn_discard_temp, FALSE, FALSE, 0);
+    gtk_box_pack_end(GTK_BOX(app->saved_box), app->btn_save_again, FALSE, FALSE, 0);
     gtk_box_pack_start(GTK_BOX(act_card), app->saved_box, FALSE, FALSE, 0);
 
     gtk_box_pack_start(GTK_BOX(root_box), act_card, FALSE, FALSE, 0);
@@ -2433,24 +2726,330 @@ static int run_gui_self_test(ScreenRecApp *app, const char *screenshot_path) {
         }
     }
 
-    /* 2. Exercise all 4 capture targets and toggle controls programmatically */
+    /* 2. Exercise all 4 capture targets and new workflow UI toggles programmatically */
+    {
+        int win_w = 0, win_h = 0;
+        gtk_window_get_size(GTK_WINDOW(app->window), &win_w, &win_h);
+        if (win_w < 660 || win_h < 560) {
+            fprintf(stderr, "[SelfTest] Default window size too small: %dx%d (expected >= 660x560)\n", win_w, win_h);
+            return 1;
+        }
+    }
+
+    {
+        const char *badge_txt = gtk_label_get_text(GTK_LABEL(app->display_badge_label));
+        const char *step_txt = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        const char *rec_lbl = gtk_button_get_label(GTK_BUTTON(app->btn_record));
+        if (!badge_txt || strncmp(badge_txt, "Display: ", 9) != 0 || strstr(badge_txt, "Backend:") != NULL) {
+            fprintf(stderr, "[SelfTest] Compact display badge unexpected: '%s'\n", badge_txt ? badge_txt : "");
+            return 1;
+        }
+        if (!step_txt || strncmp(step_txt, "Step 1 of 3:", 12) != 0 || strstr(step_txt, "Entire Screen") == NULL) {
+            fprintf(stderr, "[SelfTest] Initial workflow_step_label unexpected: '%s'\n", step_txt ? step_txt : "");
+            return 1;
+        }
+        if (!rec_lbl || strstr(rec_lbl, "Start Recording") == NULL) {
+            fprintf(stderr, "[SelfTest] Initial btn_record label unexpected: '%s'\n", rec_lbl ? rec_lbl : "");
+            return 1;
+        }
+    }
+
+    if (gtk_widget_get_visible(app->btn_pause) || gtk_widget_get_sensitive(app->btn_pause)) {
+        fprintf(stderr, "[SelfTest] Pause button should be hidden and insensitive while idle\n");
+        return 1;
+    }
+    if (gtk_widget_get_visible(app->mic_combo)) {
+        fprintf(stderr, "[SelfTest] Mic combo should be hidden when mic_audio is false\n");
+        return 1;
+    }
+
+    if (gtk_revealer_get_reveal_child(GTK_REVEALER(app->display_detail_revealer))) {
+        fprintf(stderr, "[SelfTest] Display details revealer should start collapsed\n");
+        return 1;
+    }
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_display_details), TRUE);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    {
+        const char *det_btn_lbl = gtk_button_get_label(GTK_BUTTON(app->btn_display_details));
+        const char *det_lbl = gtk_label_get_text(GTK_LABEL(app->display_detail_label));
+        if (!gtk_revealer_get_reveal_child(GTK_REVEALER(app->display_detail_revealer)) ||
+            !det_btn_lbl || strcmp(det_btn_lbl, "Hide Details") != 0 ||
+            !det_lbl || strstr(det_lbl, "Backend:") == NULL) {
+            fprintf(stderr, "[SelfTest] Display details revealer failed to expand cleanly\n");
+            return 1;
+        }
+    }
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_display_details), FALSE);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    {
+        const char *det_btn_lbl = gtk_button_get_label(GTK_BUTTON(app->btn_display_details));
+        if (gtk_revealer_get_reveal_child(GTK_REVEALER(app->display_detail_revealer)) ||
+            !det_btn_lbl || strcmp(det_btn_lbl, "Details") != 0) {
+            fprintf(stderr, "[SelfTest] Display details revealer failed to collapse cleanly\n");
+            return 1;
+        }
+    }
+
+    /* Exercise X11 vs Wayland window guidance */
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_src_window), TRUE);
     while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
     if (app->source != SR_SOURCE_WINDOW) return 1;
+    if (app->display_info.protocol == SR_PROTO_X11) {
+        if (!gtk_widget_get_visible(app->window_combo) ||
+            !gtk_widget_get_visible(app->window_refresh_btn) ||
+            gtk_widget_get_visible(app->window_hint_label)) {
+            fprintf(stderr, "[SelfTest] X11 window mode should show combo+refresh and hide Wayland hint\n");
+            return 1;
+        }
+    }
 
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_src_browser), TRUE);
     while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
     if (app->source != SR_SOURCE_BROWSER) return 1;
 
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_src_region), TRUE);
-    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
-    if (app->source != SR_SOURCE_REGION) return 1;
+    {
+        SrDisplayProtocol saved_proto = app->display_info.protocol;
+        app->display_info.protocol = SR_PROTO_WAYLAND;
+        update_ui_state(app);
+        const char *wl_browser_hint = gtk_label_get_text(GTK_LABEL(app->window_hint_label));
+        if (gtk_widget_get_visible(app->window_combo) ||
+            gtk_widget_get_visible(app->window_refresh_btn) ||
+            !gtk_widget_get_visible(app->window_hint_label) ||
+            !wl_browser_hint || strstr(wl_browser_hint, "browser window") == NULL) {
+            fprintf(stderr, "[SelfTest] Wayland browser mode should show plain-language Wayland hint\n");
+            app->display_info.protocol = saved_proto;
+            return 1;
+        }
+
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_src_window), TRUE);
+        while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+        const char *wl_app_hint = gtk_label_get_text(GTK_LABEL(app->window_hint_label));
+        if (!gtk_widget_get_visible(app->window_hint_label) ||
+            !wl_app_hint || strstr(wl_app_hint, "application window") == NULL) {
+            fprintf(stderr, "[SelfTest] Wayland app-window mode should show plain-language Wayland hint\n");
+            app->display_info.protocol = saved_proto;
+            return 1;
+        }
+
+        app->display_info.protocol = saved_proto;
+        update_ui_state(app);
+    }
+
+    /* Exercise Select Area empty vs selected vs reset workflow (preserving cli_test_region) */
+    {
+        SrRegionRect saved_sel_region = app->selected_region;
+        gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_src_region), TRUE);
+        while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+        if (app->source != SR_SOURCE_REGION) return 1;
+
+        memset(&app->selected_region, 0, sizeof(app->selected_region));
+        update_ui_state(app);
+        const char *pick_empty = gtk_button_get_label(GTK_BUTTON(app->btn_pick_region));
+        const char *rec_empty  = gtk_button_get_label(GTK_BUTTON(app->btn_record));
+        const char *sum_empty  = gtk_label_get_text(GTK_LABEL(app->region_summary_label));
+        if (!pick_empty || strcmp(pick_empty, "Draw Area...") != 0 ||
+            gtk_widget_get_sensitive(app->btn_clear_region) ||
+            !rec_empty || strstr(rec_empty, "Select Area & Record") == NULL ||
+            !sum_empty || strstr(sum_empty, "No area drawn") == NULL) {
+            fprintf(stderr, "[SelfTest] Select Area without region UI state mismatch\n");
+            return 1;
+        }
+
+        SrRegionRect demo_area = { 100, 80, 320, 240, true };
+        app->selected_region = demo_area;
+        update_ui_state(app);
+        const char *pick_ready = gtk_button_get_label(GTK_BUTTON(app->btn_pick_region));
+        const char *rec_ready  = gtk_button_get_label(GTK_BUTTON(app->btn_record));
+        const char *sum_ready  = gtk_label_get_text(GTK_LABEL(app->region_summary_label));
+        if (!pick_ready || strcmp(pick_ready, "Redraw Area...") != 0 ||
+            !gtk_widget_get_sensitive(app->btn_clear_region) ||
+            !rec_ready || strstr(rec_ready, "Start Recording Area") == NULL ||
+            !sum_ready || strstr(sum_ready, "320x240 at (100, 80)") == NULL) {
+            fprintf(stderr, "[SelfTest] Select Area with valid region UI state mismatch\n");
+            return 1;
+        }
+
+        gtk_button_clicked(GTK_BUTTON(app->btn_clear_region));
+        while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+        if (app->selected_region.valid || gtk_widget_get_sensitive(app->btn_clear_region)) {
+            fprintf(stderr, "[SelfTest] Reset Area button failed to clear selected_region\n");
+            return 1;
+        }
+        app->selected_region = saved_sel_region;
+    }
 
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->btn_src_screen), TRUE);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_mic_audio), TRUE);
-    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_mic_audio), FALSE);
     while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
     if (app->source != SR_SOURCE_SCREEN) return 1;
+
+    /* Exercise 3s Countdown state, tick, lock, and cancel */
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_countdown), TRUE);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    if (app->countdown_seconds != 3) {
+        fprintf(stderr, "[SelfTest] Countdown toggle did not set 3s\n");
+        return 1;
+    }
+    gtk_button_clicked(GTK_BUTTON(app->btn_record));
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    {
+        const char *cd_step = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        const char *cd_btn  = gtk_button_get_label(GTK_BUTTON(app->btn_record));
+        if (app->state != APP_STATE_COUNTDOWN ||
+            app->countdown_remaining != 3 ||
+            app->ffmpeg_pid != 0 ||
+            !cd_step || strstr(cd_step, "Step 2 of 3: Starting in 3s") == NULL ||
+            !cd_btn || strstr(cd_btn, "Cancel Countdown (3s)") == NULL ||
+            gtk_widget_get_visible(app->btn_pause) ||
+            gtk_widget_get_sensitive(app->btn_src_screen) ||
+            gtk_widget_get_sensitive(app->chk_countdown)) {
+            fprintf(stderr, "[SelfTest] Countdown start state validation failed\n");
+            return 1;
+        }
+    }
+    if (!on_countdown_tick(app) || app->countdown_remaining != 2) {
+        fprintf(stderr, "[SelfTest] Countdown tick did not decrement to 2s\n");
+        return 1;
+    }
+    {
+        const char *cd_btn2 = gtk_button_get_label(GTK_BUTTON(app->btn_record));
+        if (!cd_btn2 || strstr(cd_btn2, "Cancel Countdown (2s)") == NULL) {
+            fprintf(stderr, "[SelfTest] Countdown button label did not update to 2s\n");
+            return 1;
+        }
+    }
+    gtk_button_clicked(GTK_BUTTON(app->btn_record));
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    {
+        const char *cancel_status = gtk_label_get_text(GTK_LABEL(app->status_label));
+        if (app->state != APP_STATE_IDLE ||
+            app->countdown_remaining != 0 ||
+            app->countdown_source_id != 0 ||
+            !cancel_status || strcmp(cancel_status, "Countdown canceled.") != 0 ||
+            !gtk_widget_get_sensitive(app->btn_src_screen) ||
+            !gtk_widget_get_sensitive(app->chk_countdown)) {
+            fprintf(stderr, "[SelfTest] Countdown cancel failed to restore idle state cleanly\n");
+            return 1;
+        }
+    }
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_countdown), FALSE);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    if (app->countdown_seconds != 0) {
+        fprintf(stderr, "[SelfTest] Countdown toggle did not reset to 0s\n");
+        return 1;
+    }
+
+    /* Exercise Recording / Paused / Finalizing UI hierarchy and Unsaved MP4 Discard */
+    {
+        app->state = APP_STATE_RECORDING;
+        update_ui_state(app);
+        const char *rec_p_lbl = gtk_button_get_label(GTK_BUTTON(app->btn_pause));
+        const char *rec_s_lbl = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        if (!gtk_widget_get_visible(app->btn_pause) ||
+            !gtk_widget_get_sensitive(app->btn_pause) ||
+            !rec_p_lbl || strstr(rec_p_lbl, "Pause") == NULL ||
+            !rec_s_lbl || strstr(rec_s_lbl, "Step 2 of 3: Recording") == NULL) {
+            fprintf(stderr, "[SelfTest] APP_STATE_RECORDING UI hierarchy mismatch\n");
+            return 1;
+        }
+
+        pause_or_resume_recording(app);
+        const char *pau_p_lbl = gtk_button_get_label(GTK_BUTTON(app->btn_pause));
+        const char *pau_s_lbl = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        if (app->state != APP_STATE_PAUSED ||
+            !pau_p_lbl || strstr(pau_p_lbl, "Resume") == NULL ||
+            !pau_s_lbl || strstr(pau_s_lbl, "Step 2 of 3: Paused") == NULL) {
+            fprintf(stderr, "[SelfTest] APP_STATE_PAUSED UI hierarchy mismatch\n");
+            return 1;
+        }
+
+        pause_or_resume_recording(app);
+        if (app->state != APP_STATE_RECORDING) {
+            fprintf(stderr, "[SelfTest] Resume did not return to APP_STATE_RECORDING\n");
+            return 1;
+        }
+
+        app->state = APP_STATE_FINALIZING;
+        update_ui_state(app);
+        const char *fin_b_lbl = gtk_button_get_label(GTK_BUTTON(app->btn_record));
+        const char *fin_s_lbl = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        if (gtk_widget_get_visible(app->btn_pause) ||
+            gtk_widget_get_sensitive(app->btn_record) ||
+            !fin_b_lbl || strcmp(fin_b_lbl, "Encoding MP4...") != 0 ||
+            !fin_s_lbl || strstr(fin_s_lbl, "Step 3 of 3: Finalizing") == NULL) {
+            fprintf(stderr, "[SelfTest] APP_STATE_FINALIZING UI hierarchy mismatch\n");
+            return 1;
+        }
+
+        app->state = APP_STATE_IDLE;
+        update_ui_state(app);
+
+        snprintf(
+            app->temp_mp4_path,
+            sizeof(app->temp_mp4_path),
+            "%s/screenrec-selftest-unsaved-%u.mp4",
+            g_get_tmp_dir(),
+            (unsigned)getpid()
+        );
+        FILE *tfp = fopen(app->temp_mp4_path, "wb");
+        if (!tfp) {
+            fprintf(stderr, "[SelfTest] Could not create temp unsaved MP4 file\n");
+            return 1;
+        }
+        char dummy[128] = {0};
+        fwrite(dummy, 1, sizeof(dummy), tfp);
+        fclose(tfp);
+
+        app->has_unsaved_recording    = true;
+        app->unsaved_mp4_bytes        = sizeof(dummy);
+        app->unsaved_duration_seconds = 3;
+        gtk_widget_hide(app->btn_play_saved);
+        gtk_widget_hide(app->btn_open_folder);
+        gtk_widget_show(app->btn_save_again);
+        gtk_widget_show(app->btn_discard_temp);
+        gtk_widget_show(app->saved_box);
+        update_ui_state(app);
+        const char *unsaved_step = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        if (!gtk_widget_get_visible(app->saved_box) ||
+            !gtk_widget_get_visible(app->btn_save_again) ||
+            !gtk_widget_get_visible(app->btn_discard_temp) ||
+            !unsaved_step || strstr(unsaved_step, "Step 3 of 3: Unsaved MP4 ready") == NULL) {
+            unlink(app->temp_mp4_path);
+            fprintf(stderr, "[SelfTest] Unsaved MP4 recovery bar UI state mismatch\n");
+            return 1;
+        }
+
+        char kept_path[512];
+        snprintf(kept_path, sizeof(kept_path), "%s", app->temp_mp4_path);
+        gtk_button_clicked(GTK_BUTTON(app->btn_discard_temp));
+        while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+        const char *disc_status = gtk_label_get_text(GTK_LABEL(app->status_label));
+        const char *disc_step   = gtk_label_get_text(GTK_LABEL(app->workflow_step_label));
+        if (access(kept_path, F_OK) == 0 ||
+            app->has_unsaved_recording ||
+            app->temp_mp4_path[0] != '\0' ||
+            gtk_widget_get_visible(app->saved_box) ||
+            !disc_status || strcmp(disc_status, "Unsaved recording discarded.") != 0 ||
+            !disc_step || strncmp(disc_step, "Step 1 of 3:", 12) != 0) {
+            unlink(kept_path);
+            fprintf(stderr, "[SelfTest] Discard unsaved MP4 failed\n");
+            return 1;
+        }
+    }
+
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_mic_audio), TRUE);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    if (!gtk_widget_get_visible(app->mic_combo)) {
+        fprintf(stderr, "[SelfTest] Mic combo should be visible when mic_audio is true\n");
+        return 1;
+    }
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(app->chk_mic_audio), FALSE);
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+    if (gtk_widget_get_visible(app->mic_combo)) {
+        fprintf(stderr, "[SelfTest] Mic combo should hide when mic_audio is toggled off\n");
+        return 1;
+    }
+    gtk_label_set_text(GTK_LABEL(app->status_label), "Ready — exports standard H.264 + AAC .mp4 video.");
+    while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
 
     /* 3. Capture rendered GTK3 GdkWindow to PNG and verify non-black content */
     if (screenshot_path && screenshot_path[0]) {
@@ -2472,7 +3071,7 @@ static int run_gui_self_test(ScreenRecApp *app, const char *screenshot_path) {
         g_object_unref(pix);
     }
 
-    /* 4. Exercise interactive GTK3 region overlay with synthetic reversed pointer drag */
+    /* 4. Exercise interactive GTK3 region overlay: tiny drag hint, reversed valid drag, Esc & right-click cancel */
     {
         RegionOverlayCtx ov;
         region_overlay_init_window(&ov, false);
@@ -2482,6 +3081,32 @@ static int run_gui_self_test(ScreenRecApp *app, const char *screenshot_path) {
             g_usleep(5000);
         }
 
+        /* 4a. Too-small drag (<16x16) stays open and sets min 16x16 hint */
+        GdkEvent *tiny_p = gdk_event_new(GDK_BUTTON_PRESS);
+        tiny_p->button.window = gtk_widget_get_window(ov.drawing);
+        if (tiny_p->button.window) g_object_ref(tiny_p->button.window);
+        tiny_p->button.button = 1;
+        tiny_p->button.x = 100.0;
+        tiny_p->button.y = 100.0;
+        gtk_widget_event(ov.drawing, tiny_p);
+        gdk_event_free(tiny_p);
+
+        GdkEvent *tiny_r = gdk_event_new(GDK_BUTTON_RELEASE);
+        tiny_r->button.window = gtk_widget_get_window(ov.drawing);
+        if (tiny_r->button.window) g_object_ref(tiny_r->button.window);
+        tiny_r->button.button = 1;
+        tiny_r->button.x = 108.0;
+        tiny_r->button.y = 108.0;
+        gtk_widget_event(ov.drawing, tiny_r);
+        gdk_event_free(tiny_r);
+
+        if (ov.finished || ov.result.valid || strstr(ov.hint_msg, "min 16x16") == NULL) {
+            fprintf(stderr, "[SelfTest] Overlay tiny drag did not trigger min 16x16 hint cleanly\n");
+            region_overlay_cleanup(&ov);
+            return 1;
+        }
+
+        /* 4b. Valid reversed drag produces normalized rectangle */
         GdkEvent *ev_press = gdk_event_new(GDK_BUTTON_PRESS);
         ev_press->button.window = gtk_widget_get_window(ov.drawing);
         if (ev_press->button.window) g_object_ref(ev_press->button.window);
@@ -2527,6 +3152,39 @@ static int run_gui_self_test(ScreenRecApp *app, const char *screenshot_path) {
             region_overlay_cleanup(&ov);
             return 1;
         }
+
+        /* 4c. Escape key cancels overlay */
+        ov.finished = false;
+        ov.canceled = false;
+        GdkEvent *ev_esc = gdk_event_new(GDK_KEY_PRESS);
+        ev_esc->key.window = gtk_widget_get_window(ov.win);
+        if (ev_esc->key.window) g_object_ref(ev_esc->key.window);
+        ev_esc->key.keyval = GDK_KEY_Escape;
+        gtk_widget_event(ov.win, ev_esc);
+        gdk_event_free(ev_esc);
+        if (!ov.finished || !ov.canceled) {
+            fprintf(stderr, "[SelfTest] Overlay Escape key did not cancel cleanly\n");
+            region_overlay_cleanup(&ov);
+            return 1;
+        }
+
+        /* 4d. Right-click cancels overlay */
+        ov.finished = false;
+        ov.canceled = false;
+        GdkEvent *ev_rc = gdk_event_new(GDK_BUTTON_PRESS);
+        ev_rc->button.window = gtk_widget_get_window(ov.drawing);
+        if (ev_rc->button.window) g_object_ref(ev_rc->button.window);
+        ev_rc->button.button = 3;
+        ev_rc->button.x = 50.0;
+        ev_rc->button.y = 50.0;
+        gtk_widget_event(ov.drawing, ev_rc);
+        gdk_event_free(ev_rc);
+        if (!ov.finished || !ov.canceled) {
+            fprintf(stderr, "[SelfTest] Overlay right-click did not cancel cleanly\n");
+            region_overlay_cleanup(&ov);
+            return 1;
+        }
+
         region_overlay_cleanup(&ov);
     }
 
@@ -2695,6 +3353,7 @@ int main(int argc, char **argv) {
 
     gtk_main();
 
+    cancel_countdown(&app, false);
     cancel_finalize_watchdog(&app);
     remove_source_safe(&app.ff_stderr_watch_id);
     remove_source_safe(&app.gst_stderr_watch_id);
@@ -2704,5 +3363,8 @@ int main(int argc, char **argv) {
     sr_wayland_portal_close_screencast(&app.active_portal);
     close_fd_safe(&app.ff_stderr_fd);
     close_fd_safe(&app.gst_stderr_fd);
+    if (app.temp_mp4_path[0]) {
+        unlink(app.temp_mp4_path);
+    }
     return 0;
 }

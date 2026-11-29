@@ -8,6 +8,8 @@ import {
   selectSupportedRecorderMimeType,
   normalizeRegionRect,
   scaleRegionToSource,
+  computePresetRegionRect,
+  getRecorderWorkflowGuidance,
 } from './recorderConfig';
 
 test('builds DisplayMedia constraints respecting source surface (including region), system audio, and cursor toggle', () => {
@@ -181,4 +183,190 @@ test('scaleRegionToSource maps preview-stage coordinates to even source pixel bo
     scaleRegionToSource({ x: 10, y: 10, width: 100, height: 100 }, 0, 0, 1281, 721),
     { x: 0, y: 0, width: 1280, height: 720 }
   );
+});
+
+test('computePresetRegionRect returns valid even-dimensioned center 75% and full-frame presets', () => {
+  const center = computePresetRegionRect('center', 640, 360);
+  assert.deepEqual(center, { x: 80, y: 45, width: 480, height: 270 });
+
+  const center1080 = computePresetRegionRect('center', 1920, 1080);
+  assert.deepEqual(center1080, { x: 240, y: 135, width: 1440, height: 810 });
+
+  const oddCenter = computePresetRegionRect('center', 641, 361);
+  assert.ok(oddCenter);
+  assert.equal(oddCenter.width % 2, 0);
+  assert.equal(oddCenter.height % 2, 0);
+  assert.ok(oddCenter.x + oddCenter.width <= 641);
+  assert.ok(oddCenter.y + oddCenter.height <= 361);
+
+  // Chaining preset center 75% (640x360) to 1920x1080 source preserves exact 75% even dimensions
+  assert.deepEqual(
+    scaleRegionToSource(center!, 640, 360, 1920, 1080),
+    { x: 240, y: 135, width: 1440, height: 810 }
+  );
+
+  const full = computePresetRegionRect('full', 641, 361);
+  assert.deepEqual(full, { x: 0, y: 0, width: 640, height: 360 });
+
+  const full16 = computePresetRegionRect('full', 16, 16);
+  assert.deepEqual(full16, { x: 0, y: 0, width: 16, height: 16 });
+  assert.equal(computePresetRegionRect('center', 16, 16), null);
+  assert.equal(computePresetRegionRect('center', 20, 20), null);
+  assert.deepEqual(computePresetRegionRect('center', 22, 22), {
+    x: 2,
+    y: 2,
+    width: 16,
+    height: 16,
+  });
+  assert.equal(computePresetRegionRect('full', 15, 15), null);
+  assert.equal(computePresetRegionRect('center', 10, 10), null);
+  assert.equal(computePresetRegionRect('center', -640, 360), null);
+  assert.equal(computePresetRegionRect('full', 0, 360), null);
+  assert.equal(computePresetRegionRect('full', Number.NaN, 360), null);
+  assert.equal(computePresetRegionRect('center', Number.POSITIVE_INFINITY, 360), null);
+});
+
+test('getRecorderWorkflowGuidance provides 3-step contextual guidance across all states and edge cases', () => {
+  const idleMonitor = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'monitor',
+    hasRegion: false,
+  });
+  assert.equal(idleMonitor.step, 1);
+  assert.equal(idleMonitor.stepLabel, 'Target & Audio');
+  assert.match(idleMonitor.nextActionHint, /F9/);
+
+  const idleWindow = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'window',
+    hasRegion: false,
+    recordCombo: 'Ctrl+Shift+R',
+  });
+  assert.equal(idleWindow.step, 1);
+  assert.match(idleWindow.headline, /window/i);
+  assert.match(idleWindow.nextActionHint, /Ctrl\+Shift\+R/);
+
+  const idleBrowser = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'browser',
+    hasRegion: false,
+    recordCombo: '   ',
+  });
+  assert.equal(idleBrowser.step, 1);
+  assert.match(idleBrowser.headline, /browser tab/i);
+  assert.match(idleBrowser.nextActionHint, /F9/);
+
+  const idleMissingRegion = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'region',
+    hasRegion: false,
+    recordCombo: 'F9',
+  });
+  assert.equal(idleMissingRegion.step, 1);
+  assert.match(idleMissingRegion.nextActionHint, /Center 75%/);
+
+  const idleWithRegion = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'region',
+    hasRegion: true,
+    region: { x: 80, y: 45, width: 480, height: 270 },
+  });
+  assert.equal(idleWithRegion.step, 1);
+  assert.match(idleWithRegion.headline, /480×270/);
+
+  const idleRegionNoObj = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'region',
+    hasRegion: true,
+    region: null,
+  });
+  assert.equal(idleRegionNoObj.step, 1);
+  assert.match(idleRegionNoObj.headline, /Area ready/);
+
+  const requesting = getRecorderWorkflowGuidance({
+    state: 'requesting',
+    sourceType: 'monitor',
+    hasRegion: false,
+  });
+  assert.equal(requesting.step, 2);
+  assert.equal(requesting.stepLabel, 'Recording');
+  assert.ok(requesting.headline.length > 0 && requesting.nextActionHint.length > 0);
+
+  const countdown = getRecorderWorkflowGuidance({
+    state: 'countdown',
+    sourceType: 'monitor',
+    hasRegion: false,
+    countdownRemaining: 3,
+  });
+  assert.equal(countdown.step, 2);
+  assert.match(countdown.headline, /3s/);
+  assert.match(countdown.nextActionHint, /Cancel/i);
+
+  const countdownFractional = getRecorderWorkflowGuidance({
+    state: 'countdown',
+    sourceType: 'monitor',
+    hasRegion: false,
+    countdownRemaining: 1.2,
+  });
+  assert.equal(countdownFractional.step, 2);
+  assert.match(countdownFractional.headline, /2s/);
+
+  const countdownZero = getRecorderWorkflowGuidance({
+    state: 'countdown',
+    sourceType: 'monitor',
+    hasRegion: false,
+    countdownRemaining: 0,
+  });
+  assert.equal(countdownZero.step, 2);
+  assert.equal(countdownZero.headline, 'Starting recording...');
+
+  const countdownNeg = getRecorderWorkflowGuidance({
+    state: 'countdown',
+    sourceType: 'monitor',
+    hasRegion: false,
+    countdownRemaining: -2,
+  });
+  assert.equal(countdownNeg.headline, 'Starting recording...');
+
+  const countdownUndef = getRecorderWorkflowGuidance({
+    state: 'countdown',
+    sourceType: 'monitor',
+    hasRegion: false,
+  });
+  assert.equal(countdownUndef.headline, 'Starting recording...');
+
+  const recording = getRecorderWorkflowGuidance({
+    state: 'recording',
+    sourceType: 'window',
+    hasRegion: false,
+    recordCombo: 'F8',
+  });
+  assert.equal(recording.step, 2);
+  assert.match(recording.nextActionHint, /F8/);
+
+  const paused = getRecorderWorkflowGuidance({
+    state: 'paused',
+    sourceType: 'browser',
+    hasRegion: false,
+    recordCombo: 'F7',
+  });
+  assert.equal(paused.step, 2);
+  assert.match(paused.headline, /paused/i);
+  assert.match(paused.nextActionHint, /F7/);
+
+  const converting = getRecorderWorkflowGuidance({
+    state: 'converting',
+    sourceType: 'monitor',
+    hasRegion: false,
+  });
+  assert.equal(converting.step, 3);
+  assert.equal(converting.stepLabel, 'Review & Save');
+
+  const completed = getRecorderWorkflowGuidance({
+    state: 'completed',
+    sourceType: 'monitor',
+    hasRegion: false,
+  });
+  assert.equal(completed.step, 3);
+  assert.match(completed.headline, /ready/i);
 });

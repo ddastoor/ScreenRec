@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #ifndef SCREENREC_VERSION
-#define SCREENREC_VERSION "2.2.1"
+#define SCREENREC_VERSION "2.3.0"
 #endif
 
 typedef enum {
@@ -128,6 +128,12 @@ void sr_make_default_mp4_filename(SrCaptureSource source, char *buf, size_t buf_
 
 /* Formats elapsed seconds as MM:SS or HH:MM:SS */
 void sr_format_duration(int total_seconds, char *buf, size_t buf_size);
+
+/* Formats byte size cleanly for saved MP4 summary (e.g. "420 KB", "12.4 MB") */
+void sr_format_bytes(uint64_t bytes, char *buf, size_t buf_size);
+
+/* Human-readable label for capture source target */
+const char *sr_capture_source_label(SrCaptureSource source);
 
 /* Shortcut config defaults, load, save, and conflict validation */
 void sr_shortcuts_init_defaults(SrShortcutConfig *cfg);

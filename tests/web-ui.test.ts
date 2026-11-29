@@ -64,6 +64,39 @@ test('App and RecorderStudio SSR markup exposes all source buttons and required 
     xdgCurrentDesktop: 'KDE',
   });
 
+  const loadingStudioHtml = renderToStaticMarkup(
+    React.createElement(RecorderStudio, {
+      systemInfo: null,
+      systemLoading: true,
+      simulationMode: 'auto',
+      shortcuts: DEFAULT_SHORTCUTS,
+      onChangeSimulationMode: () => undefined,
+      onClipSaved: () => undefined,
+    })
+  );
+  assert.match(loadingStudioHtml, /Scanning X11 and Wayland sockets\.\.\./);
+  assert.match(loadingStudioHtml, /Inspect X11 \/ Wayland/);
+  assert.match(loadingStudioHtml, /aria-expanded="false"/);
+  assert.equal(loadingStudioHtml.includes('data-testid="detected-display-label"'), false);
+  assert.equal(loadingStudioHtml.includes('Linux Display Protocol &amp; Capture Pipeline'), false);
+  assert.equal(loadingStudioHtml.includes('Preview Wayland'), false);
+  assert.equal(loadingStudioHtml.includes('Preview X11'), false);
+
+  const studioWithOptionalPropsHtml = renderToStaticMarkup(
+    React.createElement(RecorderStudio, {
+      systemInfo: mockSystemInfo,
+      systemLoading: false,
+      simulationMode: 'auto',
+      shortcuts: DEFAULT_SHORTCUTS,
+      recordingsCount: 2,
+      onChangeSimulationMode: () => undefined,
+      onClipSaved: () => undefined,
+      onOpenRecordings: () => undefined,
+    })
+  );
+  assert.match(studioWithOptionalPropsHtml, /data-testid="detected-display-label"/);
+  assert.match(studioWithOptionalPropsHtml, /data-testid="workflow-stepper"/);
+
   const studioHtml = renderToStaticMarkup(
     React.createElement(RecorderStudio, {
       systemInfo: mockSystemInfo,
@@ -76,9 +109,16 @@ test('App and RecorderStudio SSR markup exposes all source buttons and required 
   );
   assert.match(studioHtml, /data-testid="detected-display-label"/);
   assert.match(studioHtml, /Wayland \(with XWayland\)/);
+  assert.match(studioHtml, /data-testid="workflow-stepper"/);
+  assert.match(studioHtml, /data-testid="workflow-guidance-banner"/);
+  assert.match(studioHtml, /data-testid="countdown-0s-btn"/);
+  assert.match(studioHtml, /data-testid="countdown-3s-btn"/);
+  assert.match(studioHtml, /data-testid="start-recording-btn"/);
+  assert.match(studioHtml, /data-testid="start-demo-btn"/);
   assert.match(studioHtml, /data-testid="source-region-btn"/);
   assert.match(studioHtml, /Drag custom rectangle/);
   assert.match(studioHtml, /00:00/);
+  assert.equal(/\bQ[1-4]\b/.test(studioHtml), false, 'Quadrant debug clutter must not appear in SSR markup');
 });
 
 test('RecordingsList renders Area dimensions for region clips and standard labels for other targets', () => {
@@ -145,6 +185,8 @@ test('RecordingsList renders Area dimensions for region clips and standard label
   assert.match(listHtml, /\bArea\b/);
   assert.match(listHtml, /Entire Screen/);
   assert.match(listHtml, /screenrec-region-2026-11-29-120000\.mp4/);
+  assert.match(listHtml, /data-testid="recordings-new-btn"/);
+  assert.match(listHtml, /data-testid="recordings-save-active-btn"/);
 });
 
 test('TopBar, ShortcutsPanel, and DebianReleasePanel render expected contract selectors', () => {
@@ -199,9 +241,23 @@ test('RecorderStudio source and built dist bundle include all region selection a
     'region-selection-box',
     'region-dimensions-badge',
     'region-reset-btn',
+    'region-preset-center-btn',
+    'region-preset-full-btn',
     'detected-display-label',
     'recording-timer',
     'mp4-preview-video',
+    'workflow-stepper',
+    'workflow-guidance-banner',
+    'countdown-0s-btn',
+    'countdown-3s-btn',
+    'countdown-overlay',
+    'countdown-cancel-btn',
+    'start-recording-btn',
+    'start-demo-btn',
+    'post-record-actions',
+    'save-mp4-btn',
+    'view-all-clips-btn',
+    'new-recording-btn',
   ];
   for (const id of requiredSelectors) {
     assert.ok(studioSrc.includes(`data-testid="${id}"`) || studioSrc.includes(id), `Missing ${id} in RecorderStudio.tsx`);
@@ -222,6 +278,9 @@ test('RecorderStudio source and built dist bundle include all region selection a
     'app-version-badge',
     'footer-app-version',
     'global-recording-banner',
+    'clip-ready-banner',
+    'recordings-new-btn',
+    'recordings-save-active-btn',
     'deb-release-version',
     'deb-filename',
     'shortcut-combo-',
