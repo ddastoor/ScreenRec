@@ -1,0 +1,120 @@
+================================================================================
+SYNCPOINT WORKSPACE & LINUX RUNTIME SNAPSHOT
+================================================================================
+## 1. HOST & SESSION METADATA
+Local Time : 2026-11-30T00:12:40+05:30
+UTC Time   : 2026-11-29T18:42:40+00:00
+Hostname   : zorin-bedroom
+Kernel     : Linux 7.0.0-44-generic
+User       : dastoor (uid=1000)
+CWD        : /home/dastoor/Projects/ScreenRec
+AGY Conv   : ee7c228f-b77e-407b-83ad-d2b484d2debb
+AGY Proj   : bf01cbb8-9873-4d43-b95d-defb3ee27112
+
+## 2. GIT WORKSPACE STATE
+Repo Root  : /home/dastoor/Projects/ScreenRec
+Branch     : main
+HEAD       : 663df42a98aeb693069c722544786c367ef0cce5
+Upstream   : origin/main
+--- Remotes ---
+origin	https://github.com/ddastoor/ScreenRec.git (fetch)
+origin	https://github.com/ddastoor/ScreenRec.git (push)
+--- Local Branches ---
+* main 663df42 [origin/main] Make screen recording workflow smoother and more intuitive (v2.3.0)
+--- main vs origin/main ---
+local main : 663df42a98aeb693069c722544786c367ef0cce5
+origin/main: 663df42a98aeb693069c722544786c367ef0cce5
+Divergence : behind=0 ahead=0
+--- Stashes ---
+<none>
+--- Status (porcelain=v1 -uall) ---
+?? .syncpoint/artifacts/orchestrate.py
+?? .syncpoint/runtime-snapshot.txt
+--- Unstaged Diff Stat ---
+--- Staged Diff Stat ---
+
+## 3. SECRET & LARGE-FILE HAZARD SCAN
+No unstaged/untracked secret-named or >10MB files flagged.
+--- Ignored Local Config Files (paths only; contents NOT read) ---
+<none detected within depth 3>
+
+## 4. WORKSPACE RUNTIME & ENVIRONMENT MARKERS
+[PRESENT] package.json
+
+## 5. USER PROCESSES REFERENCING WORKSPACE
+[   5007    4725 Ss+        40:50] cwd=/home/dastoor/Projects/ScreenRec cmd=bash --rcfile /dev/fd/63 
+
+## 6. LISTENING NETWORK SOCKETS (CURRENT MACHINE)
+Netid State  Recv-Q Send-Q                         Local Address:Port  Peer Address:PortProcess                                     
+udp   UNCONN 0      0                             192.168.29.185:52219      0.0.0.0:*    users:(("language_server",pid=6604,fd=206))
+udp   UNCONN 0      0                                  127.0.0.1:44299      0.0.0.0:*    users:(("adb",pid=7084,fd=7))              
+udp   UNCONN 0      0                                    0.0.0.0:53521      0.0.0.0:*    users:(("language_server",pid=6604,fd=204))
+udp   UNCONN 0      0                                    0.0.0.0:21119      0.0.0.0:*    users:(("rustdesk",pid=3299,fd=34))        
+udp   UNCONN 0      0                                    0.0.0.0:5353       0.0.0.0:*    users:(("language_server",pid=6604,fd=191))
+udp   UNCONN 0      0                                    0.0.0.0:5353       0.0.0.0:*    users:(("adb",pid=7084,fd=16))             
+udp   UNCONN 0      0                                    0.0.0.0:5353       0.0.0.0:*                                               
+udp   UNCONN 0      0                                    0.0.0.0:47048      0.0.0.0:*    users:(("language_server",pid=6604,fd=216))
+udp   UNCONN 0      0                                    0.0.0.0:55272      0.0.0.0:*    users:(("rustdesk",pid=3299,fd=35))        
+udp   UNCONN 0      0                                    0.0.0.0:47954      0.0.0.0:*                                               
+udp   UNCONN 0      0                              192.168.122.1:53         0.0.0.0:*                                               
+udp   UNCONN 0      0                                 127.0.0.54:53         0.0.0.0:*                                               
+udp   UNCONN 0      0                              127.0.0.53%lo:53         0.0.0.0:*                                               
+udp   UNCONN 0      0                             0.0.0.0%virbr0:67         0.0.0.0:*                                               
+udp   UNCONN 0      0                                    0.0.0.0:41141      0.0.0.0:*    users:(("language_server",pid=6604,fd=217))
+udp   UNCONN 0      0                                    0.0.0.0:57794      0.0.0.0:*    users:(("language_server",pid=6604,fd=210))
+udp   UNCONN 0      0                                    0.0.0.0:58295      0.0.0.0:*    users:(("language_server",pid=6604,fd=215))
+udp   UNCONN 0      0                              192.168.122.1:50489      0.0.0.0:*    users:(("language_server",pid=6604,fd=212))
+udp   UNCONN 0      0                                          *:36157            *:*    users:(("java",pid=8444,fd=309))           
+udp   UNCONN 0      0                                       [::]:5353          [::]:*    users:(("language_server",pid=6604,fd=193))
+udp   UNCONN 0      0                                       [::]:5353          [::]:*                                               
+udp   UNCONN 0      0                                          *:5353             *:*    users:(("adb",pid=7084,fd=17))             
+udp   UNCONN 0      0                                          *:5353             *:*    users:(("adb",pid=7084,fd=18))             
+udp   UNCONN 0      0                                       [::]:38810         [::]:*                                               
+udp   UNCONN 0      0         [fe80::b722:dc73:2066:823c]%enp3s0:47287         [::]:*    users:(("language_server",pid=6604,fd=211))
+udp   UNCONN 0      0                                       [::]:57319         [::]:*    users:(("language_server",pid=6604,fd=219))
+udp   UNCONN 0      0      [2405:201:c:71a1:a640:a4c8:6726:7bd6]:57551         [::]:*    users:(("language_server",pid=6604,fd=208))
+udp   UNCONN 0      0      [2405:201:c:71a1:a2c6:da68:12a0:25f9]:49691         [::]:*    users:(("language_server",pid=6604,fd=209))
+udp   UNCONN 0      0         [fe80::b722:dc73:2066:823c]%enp3s0:546           [::]:*                                               
+udp   UNCONN 0      0                                       [::]:50216         [::]:*    users:(("language_server",pid=6604,fd=213))
+udp   UNCONN 0      0                                       [::]:43284         [::]:*    users:(("language_server",pid=6604,fd=220))
+udp   UNCONN 0      0                                       [::]:51492         [::]:*    users:(("language_server",pid=6604,fd=218))
+udp   UNCONN 0      0                                       [::]:43329         [::]:*    users:(("language_server",pid=6604,fd=205))
+tcp   LISTEN 0      4096                               127.0.0.1:43925      0.0.0.0:*    users:(("language_server",pid=6604,fd=140))
+tcp   LISTEN 0      511                                127.0.0.1:34471      0.0.0.0:*    users:(("antigravity",pid=6734,fd=59))     
+tcp   LISTEN 0      4096                               127.0.0.1:9277       0.0.0.0:*    users:(("warp-terminal",pid=4713,fd=79))   
+tcp   LISTEN 0      32                             192.168.122.1:53         0.0.0.0:*                                               
+tcp   LISTEN 0      4096                               127.0.0.1:631        0.0.0.0:*                                               
+tcp   LISTEN 0      4096                               127.0.0.1:40981      0.0.0.0:*    users:(("language_server",pid=6604,fd=18)) 
+
+## 7. MULTIPLEXERS, CONTAINERS & USER SYSTEMD SERVICES
+--- systemctl --user running services ---
+  dbus.service                                        loaded active running D-Bus User Message Bus
+  dconf.service                                       loaded active running User preferences database
+  evolution-addressbook-factory.service               loaded active running Evolution address book service
+  evolution-calendar-factory.service                  loaded active running Evolution calendar service
+  evolution-source-registry.service                   loaded active running Evolution source registry
+  filter-chain.service                                loaded active running PipeWire filter chain daemon
+  gcr-ssh-agent.service                               loaded active running GCR ssh-agent wrapper
+  gnome-keyring-daemon.service                        loaded active running GNOME Keyring daemon
+  gnome-remote-desktop.service                        loaded active running GNOME Remote Desktop
+  gnome-session-manager@zorin.service                 loaded active running GNOME Session Manager (session: zorin)
+  gnome-session-monitor.service                       loaded active running Monitor Session leader for GNOME Session
+  gvfs-afc-volume-monitor.service                     loaded active running Virtual filesystem service - Apple File Conduit monitor
+  gvfs-daemon.service                                 loaded active running Virtual filesystem service
+  gvfs-goa-volume-monitor.service                     loaded active running Virtual filesystem service - GNOME Online Accounts monitor
+  gvfs-gphoto2-volume-monitor.service                 loaded active running Virtual filesystem service - digital camera monitor
+  gvfs-metadata.service                               loaded active running Virtual filesystem metadata service
+  gvfs-mtp-volume-monitor.service                     loaded active running Virtual filesystem service - Media Transfer Protocol monitor
+  gvfs-udisks2-volume-monitor.service                 loaded active running Virtual filesystem service - disk device monitor
+  org.freedesktop.IBus.session.GNOME.service          loaded active running IBus Daemon for GNOME
+  org.gnome.SettingsDaemon.A11ySettings.service       loaded active running GNOME accessibility service
+  org.gnome.SettingsDaemon.Color.service              loaded active running GNOME color management service
+  org.gnome.SettingsDaemon.Datetime.service           loaded active running GNOME date & time service
+  org.gnome.SettingsDaemon.Housekeeping.service       loaded active running GNOME maintenance of expirable data service
+  org.gnome.SettingsDaemon.Keyboard.service           loaded active running GNOME keyboard configuration service
+  org.gnome.SettingsDaemon.MediaKeys.service          loaded active running GNOME keyboard shortcuts service
+  org.gnome.SettingsDaemon.Power.service              loaded active running GNOME power management service
+  org.gnome.SettingsDaemon.PrintNotifications.service loaded active running GNOME printer notifications service
+  org.gnome.SettingsDaemon.Rfkill.service             loaded active running GNOME RFKill support service
+  org.gnome.SettingsDaemon.ScreensaverProxy.service   loaded active running GNOME FreeDesktop screensaver service
+  org.gnome.SettingsDaemon.Sharing.service            loaded active running GNOME file sharing service
