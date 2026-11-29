@@ -1,6 +1,7 @@
 CC       ?= gcc
 PKG_CFG  ?= pkg-config
-CFLAGS   := -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations -DHAVE_X11
+APP_VERSION := $(shell node -p "require('../package.json').version" 2>/dev/null || echo 2.0.0)
+CFLAGS   := -std=c11 -O2 -Wall -Wextra -Wno-deprecated-declarations -DHAVE_X11 -DSCREENREC_VERSION=\"$(APP_VERSION)\"
 GTK_CFLAGS := $(shell $(PKG_CFG) --cflags gtk+-3.0 gio-unix-2.0 x11)
 GTK_LIBS   := $(shell $(PKG_CFG) --libs gtk+-3.0 gio-unix-2.0 x11)
 X11_CFLAGS := $(shell $(PKG_CFG) --cflags x11)
@@ -20,6 +21,7 @@ $(BIN_DIR):
 $(APP_BIN): src/main.c src/core.c src/wayland_portal.c src/core.h src/wayland_portal.h | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(GTK_CFLAGS) -o $(APP_BIN) src/main.c src/core.c src/wayland_portal.c $(GTK_LIBS)
 	strip --strip-unneeded $(APP_BIN)
+	chmod 755 $(APP_BIN)
 
 $(TEST_BIN): tests/test_native_core.c src/core.c src/core.h | $(BIN_DIR)
 	$(CC) $(CFLAGS) $(X11_CFLAGS) -o $(TEST_BIN) tests/test_native_core.c src/core.c $(X11_LIBS)

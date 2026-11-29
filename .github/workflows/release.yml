@@ -17,6 +17,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: release-deb
+  cancel-in-progress: false
+
 jobs:
   release-deb:
     name: Compile Native GTK3 App & Publish Debian .deb Installer
@@ -32,12 +36,22 @@ jobs:
         id: meta
         run: |
           PKG_VER=$(node -p "require('./package.json').version")
+          CORE_VER=$(sed -n 's/^#define SCREENREC_VERSION "\(.*\)"/\1/p' native/src/core.h)
+          if [[ "${CORE_VER}" != "${PKG_VER}" ]]; then
+            echo "::error::Version mismatch: package.json=${PKG_VER} vs native/src/core.h=${CORE_VER}"
+            exit 1
+          fi
+          EXPECTED_TAG="v${PKG_VER}"
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG_NAME="${GITHUB_REF#refs/tags/}"
           elif [[ -n "${{ github.event.inputs.release_tag }}" ]]; then
             TAG_NAME="${{ github.event.inputs.release_tag }}"
           else
-            TAG_NAME="v${PKG_VER}"
+            TAG_NAME="${EXPECTED_TAG}"
+          fi
+          if [[ "${TAG_NAME}" != "${EXPECTED_TAG}" ]]; then
+            echo "::error::Release tag ${TAG_NAME} does not match app version ${EXPECTED_TAG}"
+            exit 1
           fi
           echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
@@ -90,7 +104,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag_name }}
-          name: ScreenRec ${{ steps.meta.outputs.tag_name }} (Native GTK3 Debian / Ubuntu .deb)
+          name: ScreenRec ${{ steps.meta.outputs.tag_name }}
           files: |
             release-assets/*.deb
             release-assets/SHA256SUMS.txt

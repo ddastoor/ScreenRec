@@ -1,10 +1,12 @@
 import React from 'react';
 import { Download } from 'lucide-react';
 import type { ActiveView } from '../types';
+import { getGitHubReleaseUrl, toReleaseTag } from '../version';
 
 interface TopBarProps {
   activeView: ActiveView;
   recordingsCount: number;
+  appVersion: string;
   isInstalledDesktop?: boolean;
   onSelectView: (view: ActiveView) => void;
 }
@@ -12,6 +14,7 @@ interface TopBarProps {
 export const TopBar: React.FC<TopBarProps> = ({
   activeView,
   recordingsCount,
+  appVersion,
   isInstalledDesktop,
   onSelectView,
 }) => {
@@ -28,17 +31,29 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="bg-white border-b border-slate-200">
       <div className="max-w-6xl mx-auto flex items-center justify-between gap-4 sm:gap-8 px-4 sm:px-6 py-4">
-        {/* Zone 1: Single text element wordmark */}
-        <a
-          href="#recorder"
-          onClick={(e) => {
-            e.preventDefault();
-            onSelectView('recorder');
-          }}
-          className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
-        >
-          ScreenRec
-        </a>
+        {/* Zone 1: Wordmark + synced release version badge */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          <a
+            href="#recorder"
+            onClick={(e) => {
+              e.preventDefault();
+              onSelectView('recorder');
+            }}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600"
+          >
+            ScreenRec
+          </a>
+          <a
+            href={getGitHubReleaseUrl(appVersion)}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="app-version-badge"
+            title={`ScreenRec ${toReleaseTag(appVersion)} on GitHub Releases`}
+            className="inline-flex items-center px-2 py-0.5 text-[11px] font-mono font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 border border-slate-200 rounded-full transition-colors whitespace-nowrap"
+          >
+            {toReleaseTag(appVersion)}
+          </a>
+        </div>
 
         {/* Zone 2: Concise single-line navigation links */}
         <nav aria-label="Primary" className="hidden md:flex items-center gap-6 text-sm font-medium">

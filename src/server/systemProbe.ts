@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import {
   detectDisplayServer,
   parseOsRelease,
@@ -8,7 +9,20 @@ import {
   type DisplayEnvInput,
 } from '../utils/displayServer.ts';
 
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const pkgJson = JSON.parse(
+  fs.readFileSync(path.resolve(__dirname, '../../package.json'), 'utf-8')
+) as { version?: string };
+
+export const SERVER_APP_VERSION = pkgJson.version || '2.0.0';
+export const SERVER_RELEASE_TAG = SERVER_APP_VERSION.startsWith('v')
+  ? SERVER_APP_VERSION
+  : `v${SERVER_APP_VERSION}`;
+
 export interface SystemInfoPayload {
+  appVersion: string;
+  releaseTag: string;
   detectedAt: string;
   os: {
     prettyName: string;
@@ -156,6 +170,8 @@ export function probeLinuxEnvironment(envOverride?: DisplayEnvInput): SystemInfo
   }
 
   return {
+    appVersion: SERVER_APP_VERSION,
+    releaseTag: SERVER_RELEASE_TAG,
     detectedAt: new Date().toISOString(),
     os: {
       ...parsedOs,

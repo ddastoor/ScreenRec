@@ -40,7 +40,7 @@ function hasNativeGtkCompilerToolchain() {
  * the precompiled stripped ELF binary in native/bin/screenrec when running in
  * a minimal container without -dev headers.
  */
-function ensureNativeGtkBinary() {
+function ensureNativeGtkBinary(version) {
   const binDir = path.join(ROOT_DIR, 'native', 'bin');
   const binPath = path.join(binDir, 'screenrec');
   const srcDir = path.join(ROOT_DIR, 'native', 'src');
@@ -73,6 +73,7 @@ function ensureNativeGtkBinary() {
         '-Wextra',
         '-Wno-deprecated-declarations',
         '-DHAVE_X11',
+        `-DSCREENREC_VERSION="${version}"`,
         ...cflags,
         '-o',
         binPath,
@@ -96,6 +97,8 @@ function ensureNativeGtkBinary() {
       'Native GTK3 binary (native/bin/screenrec) is missing and libgtk-3-dev toolchain is unavailable.'
     );
   }
+
+  fs.chmodSync(binPath, 0o755);
 
   const hdr = fs.readFileSync(binPath).subarray(0, 4);
   if (hdr[0] !== 0x7f || hdr[1] !== 0x45 || hdr[2] !== 0x4c || hdr[3] !== 0x46) {
@@ -238,10 +241,9 @@ function collectFilesForMd5Sums(rootStageDir, currentDir = rootStageDir, acc = [
 }
 
 export function buildDebianPackage() {
-  const compiledElfPath = ensureNativeGtkBinary();
-
   const pkgJson = JSON.parse(fs.readFileSync(path.join(ROOT_DIR, 'package.json'), 'utf-8'));
   const version = pkgJson.version || '2.0.0';
+  const compiledElfPath = ensureNativeGtkBinary(version);
   const arch = 'amd64';
   const debFileName = `screenrec_${version}_${arch}.deb`;
 
@@ -327,7 +329,7 @@ X-KDE-SubstituteUID=false
     <binary>screenrec</binary>
   </provides>
   <releases>
-    <release version="${version}" date="2026-11-22"/>
+    <release version="${version}" date="2026-11-29"/>
   </releases>
 </component>
 `;
@@ -397,7 +399,7 @@ Installed-Size: ${installedSizeKb}
 Depends: libc6, libgtk-3-bin, libx11-6, ffmpeg, x11-utils, pulseaudio-utils
 Recommends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, xdg-desktop-portal
 Maintainer: ScreenRec Contributors <maintainers@screenrec.linux>
-Homepage: https://github.com/screenrec/screenrec
+Homepage: https://github.com/ddastoor/ScreenRec
 Description: Native GTK3 screen recorder for Debian-based Linux distributions
  ScreenRec is a natively compiled C11 and GTK3 desktop application that records
  your entire screen, an individual window, or a browser tab with system audio,

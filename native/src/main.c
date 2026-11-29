@@ -1,4 +1,5 @@
-#define _GNU_SOURCE
+#define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
 #include "core.h"
 #include "wayland_portal.h"
 
@@ -1065,7 +1066,8 @@ static void build_gtk_ui(ScreenRecApp *app) {
     snprintf(
         subtitle,
         sizeof(subtitle),
-        "%s · %s",
+        "v%s · %s · %s",
+        SCREENREC_VERSION,
         app->display_info.label,
         app->display_info.distro_name[0] ? app->display_info.distro_name : "MP4 (H.264 / AAC)"
     );
@@ -1074,6 +1076,12 @@ static void build_gtk_ui(ScreenRecApp *app) {
     app->timer_label = gtk_label_new("00:00");
     gtk_style_context_add_class(gtk_widget_get_style_context(app->timer_label), "sr-mono");
     gtk_header_bar_pack_start(GTK_HEADER_BAR(app->header_bar), app->timer_label);
+
+    char ver_badge[32];
+    snprintf(ver_badge, sizeof(ver_badge), "v%s", SCREENREC_VERSION);
+    GtkWidget *lbl_ver = gtk_label_new(ver_badge);
+    gtk_style_context_add_class(gtk_widget_get_style_context(lbl_ver), "sr-kbd");
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(app->header_bar), lbl_ver);
 
     GtkWidget *btn_shortcuts = gtk_button_new_with_label("Shortcuts");
     g_signal_connect(btn_shortcuts, "clicked", G_CALLBACK(on_shortcuts_dialog_clicked), app);

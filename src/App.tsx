@@ -9,6 +9,7 @@ import { RecordingsList } from './components/RecordingsList';
 import { ShortcutsPanel } from './components/ShortcutsPanel';
 import { DebianReleasePanel } from './components/DebianReleasePanel';
 import type { ActiveView, RecordedClip, SystemInfo } from './types';
+import { APP_VERSION, getGitHubReleaseUrl, toReleaseTag } from './version';
 import { formatDuration } from './utils/recorderConfig';
 import {
   matchShortcutAction,
@@ -153,12 +154,16 @@ export function App() {
 
   const recordCombo = shortcuts.find((s) => s.action === 'toggleRecord')?.combo || 'F9';
   const pauseCombo = shortcuts.find((s) => s.action === 'togglePause')?.combo || 'F10';
+  const appVersion = systemInfo?.appVersion || APP_VERSION;
+  const releaseTag = toReleaseTag(appVersion);
+  const releaseUrl = getGitHubReleaseUrl(appVersion);
 
   return (
     <div className="min-h-screen flex flex-col bg-slate-50 text-slate-900">
       <TopBar
         activeView={activeView}
         recordingsCount={recordings.length}
+        appVersion={appVersion}
         isInstalledDesktop={Boolean(systemInfo?.isInstalledDesktop || window.screenRecDesktop?.isDesktopApp)}
         onSelectView={setActiveView}
       />
@@ -273,12 +278,29 @@ export function App() {
           />
         )}
 
-        {activeView === 'debian' && <DebianReleasePanel systemInfo={systemInfo} />}
+        {activeView === 'debian' && (
+          <DebianReleasePanel systemInfo={systemInfo} appVersion={appVersion} />
+        )}
       </main>
 
       <footer className="border-t border-slate-200 bg-white">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-500">
-          <span>ScreenRec for Debian-based Linux distributions</span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span data-testid="footer-app-version" className="font-medium text-slate-700">
+              ScreenRec {releaseTag}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span>Debian-based Linux distributions</span>
+            <span aria-hidden="true">·</span>
+            <a
+              href={releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono text-slate-600 hover:text-slate-900 underline underline-offset-2"
+            >
+              GitHub Release ({releaseTag})
+            </a>
+          </div>
           <span>
             Shortcuts: {recordCombo} Start/Stop · {pauseCombo} Pause · MP4 (H.264 / AAC)
           </span>

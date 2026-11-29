@@ -7,6 +7,14 @@ import http from 'node:http';
 import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { createApiApp } from '../src/server/createApp';
+import { FALLBACK_APP_VERSION, getGitHubReleaseUrl, toReleaseTag } from '../src/version';
+
+const PKG_VERSION = (
+  JSON.parse(fs.readFileSync(path.resolve(process.cwd(), 'package.json'), 'utf-8')) as {
+    version: string;
+  }
+).version;
+const EXPECTED_TAG = toReleaseTag(PKG_VERSION);
 
 test('Native C11 + GTK3 unit tests compile and pass', () => {
   execFileSync('make', ['-C', 'native', 'bin/test_native_core'], {
@@ -36,6 +44,8 @@ test('Native GTK3 Debian .deb package builds ELF binary, satisfies multi-distro 
     const info = (await infoRes.json()) as {
       fileName: string;
       version: string;
+      releaseTag: string;
+      releaseUrl: string;
       arch: string;
       binaryFormat: string;
       sizeBytes: number;
@@ -43,8 +53,11 @@ test('Native GTK3 Debian .deb package builds ELF binary, satisfies multi-distro 
       dpkgInfo: string;
     };
 
-    assert.equal(info.version, '2.0.0');
-    assert.equal(info.fileName, 'screenrec_2.0.0_amd64.deb');
+    assert.equal(info.version, PKG_VERSION);
+    assert.equal(info.releaseTag, EXPECTED_TAG);
+    assert.equal(info.releaseUrl, getGitHubReleaseUrl(PKG_VERSION));
+    assert.equal(FALLBACK_APP_VERSION, PKG_VERSION);
+    assert.equal(info.fileName, `screenrec_${PKG_VERSION}_amd64.deb`);
     assert.equal(info.arch, 'amd64');
     assert.match(info.binaryFormat, /ELF 64-bit/);
     assert.ok(info.sizeBytes > 8000, 'Expected non-empty .deb archive');
@@ -131,7 +144,7 @@ test('Native GTK3 Debian .deb package builds ELF binary, satisfies multi-distro 
 
       // 3. Verify --version output
       const verOut = execFileSync(elfPath, ['--version'], { encoding: 'utf-8' }).trim();
-      assert.equal(verOut, 'ScreenRec 2.0.0 (Native GTK3 C11)');
+      assert.equal(verOut, `ScreenRec ${PKG_VERSION} (Native GTK3 C11)`);
 
       // 4. Verify DEBIAN/postinst and DEBIAN/md5sums integrity
       const postinstPath = path.join(controlDir, 'postinst');
@@ -179,7 +192,7 @@ test('Native GTK3 Debian .deb package builds ELF binary, satisfies multi-distro 
         waylandDisplay: string;
         detectedVia: string;
       };
-      assert.equal(probe.version, '2.0.0');
+      assert.equal(probe.version, PKG_VERSION);
       assert.equal(probe.nativeGtk, true);
       assert.ok(probe.distro.length > 0);
       assert.equal(probe.protocol, 'wayland');
@@ -233,4 +246,22 @@ test('GitHub Release & CI workflows compile native C11 + GTK3 app on ubuntu-22.0
   assert.match(releaseYml, /npm run build:deb/);
   assert.match(releaseYml, /softprops\/action-gh-release@v2/);
   assert.equal(releaseYml.includes('electron-builder'), false);
+});
+
+test('App version is synchronized across package.json, core.h, web UI, and GitHub Release URL', () => {
+  const coreH = fs.readFileSync(path.resolve(process.cwd(), 'native/src/core.h'), 'utf-8');
+  const match = coreH.match(/#define\s+SCREENREC_VERSION\s+"([^"]+)"/);
+  assert.ok(match, 'SCREENREC_VERSION macro must exist in native/src/core.h');
+  assert.equal(match[1], PKG_VERSION);
+
+  const topBarTsx = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/TopBar.tsx'),
+    'utf-8'
+  );
+  assert.match(topBarTsx, /data-testid="app-version-badge"/);
+  assert.match(topBarTsx, /getGitHubReleaseUrl\(appVersion\)/);
+
+  const appTsx = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8');
+  assert.match(appTsx, /data-testid="footer-app-version"/);
+  assert.match(appTsx, /appVersion=\{appVersion\}/);
 });

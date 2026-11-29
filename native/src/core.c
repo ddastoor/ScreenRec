@@ -1,4 +1,5 @@
-#define _GNU_SOURCE
+#define _DEFAULT_SOURCE
+#define _POSIX_C_SOURCE 200809L
 #include "core.h"
 
 #include <ctype.h>
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <time.h>
@@ -19,6 +21,16 @@
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #endif
+
+static const char *sr_ifind(const char *haystack, const char *needle) {
+    if (!haystack || !needle) return NULL;
+    if (!needle[0]) return haystack;
+    size_t nlen = strlen(needle);
+    for (const char *p = haystack; *p; p++) {
+        if (strncasecmp(p, needle, nlen) == 0) return p;
+    }
+    return NULL;
+}
 
 static void copy_str(char *dst, size_t dst_sz, const char *src) {
     if (!dst || dst_sz == 0) return;
@@ -463,7 +475,7 @@ void sr_probe_audio_devices(SrAudioDevices *out_audio) {
     char server_name[128] = {0};
     if (run_cmd_first_line("pactl info 2>/dev/null | sed -n 's/^Server Name: //p'", server_name, sizeof(server_name))) {
         out_audio->pulse_available = true;
-        if (strcasestr(server_name, "pipewire")) {
+        if (sr_ifind(server_name, "pipewire")) {
             copy_str(out_audio->audio_server_label, sizeof(out_audio->audio_server_label), "PipeWire (PulseAudio Sink Monitor)");
         } else {
             copy_str(out_audio->audio_server_label, sizeof(out_audio->audio_server_label), "PulseAudio");
@@ -578,7 +590,7 @@ int sr_list_x11_windows(const char *display_name, SrWindowEntry *out_list, int m
                     XFree(legacy);
                 }
             }
-            if (!title[0] || strcmp(title, "ScreenRec") == 0) continue;
+            if (!title[0] || strncmp(title, "ScreenRec", 9) == 0) continue;
 
             char wm_cls[96] = {0};
             XClassHint ch = {0};
@@ -604,14 +616,14 @@ int sr_list_x11_windows(const char *display_name, SrWindowEntry *out_list, int m
             ent->width  = (attr.width / 2) * 2;
             ent->height = (attr.height / 2) * 2;
             ent->is_browser = (
-                strcasestr(wm_cls, "firefox") != NULL ||
-                strcasestr(wm_cls, "chromium") != NULL ||
-                strcasestr(wm_cls, "chrome") != NULL ||
-                strcasestr(wm_cls, "brave") != NULL ||
-                strcasestr(wm_cls, "edge") != NULL ||
-                strcasestr(title, "Mozilla Firefox") != NULL ||
-                strcasestr(title, "Chromium") != NULL ||
-                strcasestr(title, "Google Chrome") != NULL
+                sr_ifind(wm_cls, "firefox") != NULL ||
+                sr_ifind(wm_cls, "chromium") != NULL ||
+                sr_ifind(wm_cls, "chrome") != NULL ||
+                sr_ifind(wm_cls, "brave") != NULL ||
+                sr_ifind(wm_cls, "edge") != NULL ||
+                sr_ifind(title, "Mozilla Firefox") != NULL ||
+                sr_ifind(title, "Chromium") != NULL ||
+                sr_ifind(title, "Google Chrome") != NULL
             );
         }
         XFree(prop);

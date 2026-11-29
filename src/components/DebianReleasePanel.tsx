@@ -1,10 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Copy, Download } from 'lucide-react';
+import { Check, Copy, Download, ExternalLink } from 'lucide-react';
 import type { DebPackageInfo, SystemInfo } from '../types';
 import { formatBytes } from '../utils/recorderConfig';
+import { APP_VERSION, getGitHubReleaseUrl, toReleaseTag } from '../version';
 
 interface DebianReleasePanelProps {
   systemInfo: SystemInfo | null;
+  appVersion?: string;
 }
 
 const SUPPORTED_DEBIAN_DISTROS = [
@@ -34,7 +36,10 @@ const SUPPORTED_DEBIAN_DISTROS = [
   },
 ];
 
-export const DebianReleasePanel: React.FC<DebianReleasePanelProps> = ({ systemInfo }) => {
+export const DebianReleasePanel: React.FC<DebianReleasePanelProps> = ({
+  systemInfo,
+  appVersion,
+}) => {
   const [debInfo, setDebInfo] = useState<DebPackageInfo | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -73,7 +78,10 @@ export const DebianReleasePanel: React.FC<DebianReleasePanelProps> = ({ systemIn
     window.setTimeout(() => setCopiedCmd(null), 1800);
   };
 
-  const pkgFileName = debInfo?.fileName || 'screenrec_2.0.0_amd64.deb';
+  const effectiveVersion = debInfo?.version || appVersion || APP_VERSION;
+  const releaseTag = debInfo?.releaseTag || toReleaseTag(effectiveVersion);
+  const releaseUrl = debInfo?.releaseUrl || getGitHubReleaseUrl(effectiveVersion);
+  const pkgFileName = debInfo?.fileName || `screenrec_${effectiveVersion}_amd64.deb`;
   const installCmd = debInfo?.installCommand || `sudo apt install ./${pkgFileName}`;
 
   return (
@@ -81,9 +89,17 @@ export const DebianReleasePanel: React.FC<DebianReleasePanelProps> = ({ systemIn
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1 max-w-2xl">
-            <h1 id="debian-heading" className="text-xl font-bold text-slate-900">
-              Native GTK3 Debian Installer (.deb) & GitHub Release
-            </h1>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 id="debian-heading" className="text-xl font-bold text-slate-900">
+                Native GTK3 Debian Installer (.deb) & GitHub Release
+              </h1>
+              <span
+                data-testid="deb-release-version"
+                className="inline-flex items-center px-2.5 py-0.5 text-xs font-mono font-semibold text-slate-800 bg-slate-100 border border-slate-200 rounded-full"
+              >
+                Release {releaseTag}
+              </span>
+            </div>
             <p className="text-sm text-slate-600">
               Natively compiled C11 + GTK3 ELF desktop binary (<code className="font-mono">/usr/bin/screenrec</code>)
               with zero Electron or localhost web wrapper—built for Debian, Ubuntu, Linux Mint, MX Linux,
@@ -91,14 +107,25 @@ export const DebianReleasePanel: React.FC<DebianReleasePanelProps> = ({ systemIn
             </p>
           </div>
 
-          <a
-            href="/api/package/deb"
-            download
-            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <Download className="w-4 h-4" aria-hidden="true" />
-            <span>Download {pkgFileName}</span>
-          </a>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <a
+              href={releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2.5 text-sm font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <span>View GitHub Release ({releaseTag})</span>
+              <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+            </a>
+            <a
+              href="/api/package/deb"
+              download
+              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-4 h-4" aria-hidden="true" />
+              <span>Download {pkgFileName}</span>
+            </a>
+          </div>
         </div>
 
         {loading && (

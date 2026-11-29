@@ -52,6 +52,8 @@ export function createApiApp(): Express {
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
       status: 'ok',
+      version: startupProbe.appVersion,
+      releaseTag: startupProbe.releaseTag,
       startupDisplayProtocol: startupProbe.displayServer.protocol,
     });
   });
@@ -120,9 +122,12 @@ export function createApiApp(): Express {
   app.get('/api/package/deb-info', (_req: Request, res: Response) => {
     try {
       const info = ensureDebArtifact();
+      const releaseTag = info.version.startsWith('v') ? info.version : `v${info.version}`;
       res.json({
         fileName: info.fileName,
         version: info.version,
+        releaseTag,
+        releaseUrl: `https://github.com/ddastoor/ScreenRec/releases/tag/${releaseTag}`,
         arch: info.arch,
         binaryFormat: info.binaryFormat,
         sizeBytes: info.sizeBytes,

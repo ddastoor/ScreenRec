@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createApiApp } from '../src/server/createApp';
-import { probeLinuxEnvironment } from '../src/server/systemProbe';
+import { probeLinuxEnvironment, SERVER_APP_VERSION, SERVER_RELEASE_TAG } from '../src/server/systemProbe';
 
 async function withTestServer<T>(fn: (baseUrl: string) => Promise<T>): Promise<T> {
   const app = createApiApp();
@@ -111,15 +111,26 @@ test('GET /api/health and /api/system-info expose startup X11/Wayland detection'
   await withTestServer(async (baseUrl) => {
     const healthRes = await fetch(`${baseUrl}/api/health`);
     assert.equal(healthRes.status, 200);
-    const health = (await healthRes.json()) as { status: string; startupDisplayProtocol: string };
+    const health = (await healthRes.json()) as {
+      status: string;
+      version: string;
+      releaseTag: string;
+      startupDisplayProtocol: string;
+    };
     assert.equal(health.status, 'ok');
+    assert.equal(health.version, SERVER_APP_VERSION);
+    assert.equal(health.releaseTag, SERVER_RELEASE_TAG);
     assert.ok(['wayland', 'x11', 'headless'].includes(health.startupDisplayProtocol));
 
     const waylandRes = await fetch(`${baseUrl}/api/system-info?simulate=wayland`);
     assert.equal(waylandRes.status, 200);
     const waylandJson = (await waylandRes.json()) as {
+      appVersion: string;
+      releaseTag: string;
       displayServer: { protocol: string; label: string };
     };
+    assert.equal(waylandJson.appVersion, SERVER_APP_VERSION);
+    assert.equal(waylandJson.releaseTag, SERVER_RELEASE_TAG);
     assert.equal(waylandJson.displayServer.protocol, 'wayland');
 
     const x11Res = await fetch(`${baseUrl}/api/system-info?simulate=x11`);

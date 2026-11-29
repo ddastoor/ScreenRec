@@ -5,7 +5,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef SCREENREC_VERSION
 #define SCREENREC_VERSION "2.0.0"
+#endif
 
 typedef enum {
     SR_PROTO_HEADLESS = 0,

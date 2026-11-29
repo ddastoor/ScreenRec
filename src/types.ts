@@ -6,6 +6,8 @@ import type { ShortcutActionId } from './utils/shortcuts';
 export type ActiveView = 'recorder' | 'recordings' | 'shortcuts' | 'debian';
 
 export interface SystemInfo {
+  appVersion: string;
+  releaseTag: string;
   detectedAt: string;
   isInstalledDesktop?: boolean;
   os: {
@@ -45,6 +47,8 @@ export interface RecordedClip {
 export interface DebPackageInfo {
   fileName: string;
   version: string;
+  releaseTag: string;
+  releaseUrl: string;
   arch: string;
   binaryFormat?: string;
   sizeBytes: number;
