@@ -123,7 +123,11 @@ export const RecordingsList: React.FC<RecordingsListProps> = ({
                     ? 'Entire Screen'
                     : clip.sourceType === 'window'
                       ? 'Window'
-                      : 'Tab'}{' '}
+                      : clip.sourceType === 'region'
+                        ? clip.region
+                          ? `Area (${clip.region.width}x${clip.region.height})`
+                          : 'Area'
+                        : 'Tab'}{' '}
                   · {clip.systemAudio ? 'System Audio' : 'No System Audio'} ·{' '}
                   {clip.micAudio ? 'Mic On' : 'Mic Off'} ·{' '}
                   {clip.includeCursor ? 'Cursor On' : 'Cursor Off'}

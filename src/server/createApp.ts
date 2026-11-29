@@ -1,7 +1,7 @@
 import express, { type Express, type Request, type Response } from 'express';
 import fs from 'node:fs';
 import { probeLinuxEnvironment } from './systemProbe.ts';
-import { convertBufferToMp4 } from './mp4Converter.ts';
+import { convertBufferToMp4, type Mp4ConvertOptions } from './mp4Converter.ts';
 import type { DisplayEnvInput } from '../utils/displayServer.ts';
 import { buildDebianPackage } from '../../scripts/build-deb.mjs';
 
@@ -104,7 +104,47 @@ export function createApiApp(): Express {
           return;
         }
 
-        const { mp4Buffer, byteLength } = await convertBufferToMp4(body);
+        const rawCropParams = [
+          req.query.cropX,
+          req.query.cropY,
+          req.query.cropW,
+          req.query.cropH,
+        ];
+        const anyCropProvided = rawCropParams.some((v) => v !== undefined);
+        let convertOptions: Mp4ConvertOptions | undefined;
+
+        if (anyCropProvided) {
+          if (rawCropParams.some((v) => typeof v !== 'string' || !/^-?\d+$/.test(v.trim()))) {
+            res.status(400).json({
+              error: 'All four integer crop parameters (cropX, cropY, cropW, cropH) are required when cropping.',
+            });
+            return;
+          }
+          const cropX = Number(String(req.query.cropX).trim());
+          const cropY = Number(String(req.query.cropY).trim());
+          const cropW = Number(String(req.query.cropW).trim());
+          const cropH = Number(String(req.query.cropH).trim());
+          if (
+            !Number.isSafeInteger(cropX) ||
+            !Number.isSafeInteger(cropY) ||
+            !Number.isSafeInteger(cropW) ||
+            !Number.isSafeInteger(cropH) ||
+            cropX < 0 ||
+            cropY < 0 ||
+            cropW < 2 ||
+            cropH < 2
+          ) {
+            res.status(400).json({
+              error: 'Invalid crop bounds: cropX/cropY must be >= 0 and cropW/cropH must be >= 2.',
+            });
+            return;
+          }
+          convertOptions = {
+            crop: { x: cropX, y: cropY, width: cropW, height: cropH },
+          };
+        }
+
+        const { mp4Buffer, byteLength } = await convertBufferToMp4(body, convertOptions);
         res.setHeader('Content-Type', 'video/mp4');
         res.setHeader('Content-Length', String(byteLength));
         res.setHeader('Cache-Control', 'no-store');

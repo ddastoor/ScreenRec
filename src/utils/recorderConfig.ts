@@ -1,4 +1,11 @@
-export type CaptureSourceType = 'monitor' | 'window' | 'browser';
+export type CaptureSourceType = 'monitor' | 'window' | 'browser' | 'region';
+
+export interface RegionRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
 
 export interface RecorderOptions {
   sourceType: CaptureSourceType;
@@ -9,12 +16,109 @@ export interface RecorderOptions {
 }
 
 /**
+ * Normalizes arbitrary drag start/end coordinates into an even-dimensioned
+ * clamped RegionRect, returning null if smaller than minSize (default 16px).
+ */
+export function normalizeRegionRect(
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  boundsW: number,
+  boundsH: number,
+  minSize: number = 16
+): RegionRect | null {
+  if (
+    !Number.isFinite(x1) ||
+    !Number.isFinite(y1) ||
+    !Number.isFinite(x2) ||
+    !Number.isFinite(y2) ||
+    !Number.isFinite(boundsW) ||
+    !Number.isFinite(boundsH) ||
+    !Number.isFinite(minSize)
+  ) {
+    return null;
+  }
+
+  const effectiveMin = Math.max(2, Math.floor(minSize));
+  if (boundsW < effectiveMin || boundsH < effectiveMin) {
+    return null;
+  }
+
+  const left = Math.max(0, Math.min(boundsW, Math.min(x1, x2)));
+  const right = Math.max(0, Math.min(boundsW, Math.max(x1, x2)));
+  const top = Math.max(0, Math.min(boundsH, Math.min(y1, y2)));
+  const bottom = Math.max(0, Math.min(boundsH, Math.max(y1, y2)));
+
+  const rawW = right - left;
+  const rawH = bottom - top;
+  if (rawW < effectiveMin || rawH < effectiveMin) {
+    return null;
+  }
+
+  const x = Math.floor(left);
+  const y = Math.floor(top);
+  const maxAvailW = Math.max(0, Math.floor(boundsW) - x);
+  const maxAvailH = Math.max(0, Math.floor(boundsH) - y);
+  const width = Math.min(maxAvailW, Math.floor(rawW / 2) * 2);
+  const height = Math.min(maxAvailH, Math.floor(rawH / 2) * 2);
+
+  if (width < effectiveMin || height < effectiveMin) {
+    return null;
+  }
+
+  return { x, y, width, height };
+}
+
+/**
+ * Scales a preview-stage RegionRect into the underlying video source pixel space,
+ * clamping to bounds and rounding width/height to even H.264-compatible dimensions.
+ */
+export function scaleRegionToSource(
+  region: RegionRect,
+  stageW: number,
+  stageH: number,
+  sourceW: number,
+  sourceH: number
+): RegionRect {
+  const safeSrcW = Math.max(2, Math.floor(sourceW));
+  const safeSrcH = Math.max(2, Math.floor(sourceH));
+
+  if (stageW <= 0 || stageH <= 0) {
+    return {
+      x: 0,
+      y: 0,
+      width: Math.floor(safeSrcW / 2) * 2,
+      height: Math.floor(safeSrcH / 2) * 2,
+    };
+  }
+
+  const sx = safeSrcW / stageW;
+  const sy = safeSrcH / stageH;
+
+  const x = Math.max(0, Math.min(safeSrcW - 2, Math.round(region.x * sx)));
+  const y = Math.max(0, Math.min(safeSrcH - 2, Math.round(region.y * sy)));
+  const availW = safeSrcW - x;
+  const availH = safeSrcH - y;
+  const width = Math.max(2, Math.min(availW, Math.floor((region.width * sx) / 2) * 2));
+  const height = Math.max(2, Math.min(availH, Math.floor((region.height * sy) / 2) * 2));
+
+  return {
+    x,
+    y,
+    width: Math.max(2, Math.floor(width / 2) * 2),
+    height: Math.max(2, Math.floor(height / 2) * 2),
+  };
+}
+
+/**
  * Builds standard DisplayMediaStreamOptions with cursor and surface hints
  * supported by Chromium, Firefox, and Electron on Linux (X11 & Wayland PipeWire).
  */
 export function buildDisplayMediaConstraints(options: RecorderOptions): DisplayMediaStreamOptions & Record<string, unknown> {
+  const surface = options.sourceType === 'region' ? 'monitor' : options.sourceType;
   const videoConstraints: MediaTrackConstraints & Record<string, unknown> = {
-    displaySurface: options.sourceType,
+    displaySurface: surface,
     cursor: options.includeCursor ? 'always' : 'never',
     frameRate: { ideal: 30, max: 60 },
   };
@@ -77,7 +181,14 @@ export function createMp4Filename(sourceType: CaptureSourceType, now: Date = new
   const hh = pad(now.getHours());
   const min = pad(now.getMinutes());
   const sec = pad(now.getSeconds());
-  const label = sourceType === 'monitor' ? 'screen' : sourceType === 'window' ? 'window' : 'tab';
+  const label =
+    sourceType === 'monitor'
+      ? 'screen'
+      : sourceType === 'window'
+        ? 'window'
+        : sourceType === 'region'
+          ? 'region'
+          : 'tab';
   return `screenrec-${label}-${yyyy}-${mm}-${dd}-${hh}${min}${sec}.mp4`;
 }
 

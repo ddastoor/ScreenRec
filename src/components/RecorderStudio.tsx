@@ -4,6 +4,7 @@ import {
   ChevronDown,
   ChevronUp,
   Circle,
+  Crop,
   Download,
   Globe,
   Mic,
@@ -22,8 +23,11 @@ import {
   createMp4Filename,
   formatBytes,
   formatDuration,
+  normalizeRegionRect,
+  scaleRegionToSource,
   selectSupportedRecorderMimeType,
   type CaptureSourceType,
+  type RegionRect,
 } from '../utils/recorderConfig';
 import { createRecordingStreamMixer, type AudioMixerHandle } from '../utils/audioMixer';
 import { createDemoCaptureStream, type DemoStreamHandle } from '../utils/demoStream';
@@ -76,7 +80,16 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   const [latestClip, setLatestClip] = useState<RecordedClip | null>(null);
   const [showBackendInspector, setShowBackendInspector] = useState<boolean>(false);
 
+  const [selectedRegion, setSelectedRegion] = useState<RegionRect | null>(null);
+  const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
+  const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
+
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const stageDimsRef = useRef<{ width: number; height: number }>({ width: 640, height: 360 });
+  const sourceDimsRef = useRef<{ width: number; height: number }>({ width: 1280, height: 720 });
+  const selectedRegionRef = useRef<RegionRect | null>(null);
+  const sourceTypeRef = useRef<CaptureSourceType>('monitor');
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const mixerRef = useRef<AudioMixerHandle | null>(null);
@@ -85,6 +98,15 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   const timerIntervalRef = useRef<number | null>(null);
   const meterIntervalRef = useRef<number | null>(null);
   const elapsedRef = useRef<number>(0);
+
+  // Keep refs synchronized for async MediaRecorder.onstop callbacks
+  useEffect(() => {
+    selectedRegionRef.current = selectedRegion;
+  }, [selectedRegion]);
+
+  useEffect(() => {
+    sourceTypeRef.current = sourceType;
+  }, [sourceType]);
 
   // Enumerate microphone devices when user toggles Microphone on
   useEffect(() => {
@@ -156,9 +178,27 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
 
     try {
       const rawArrayBuffer = await rawBlob.arrayBuffer();
-      const filename = createMp4Filename(sourceType);
+      const activeSource = sourceTypeRef.current;
+      const filename = createMp4Filename(activeSource);
 
-      const response = await fetch('/api/convert-mp4', {
+      let convertUrl = '/api/convert-mp4';
+      let appliedRegion: RegionRect | undefined;
+      if (activeSource === 'region' && selectedRegionRef.current) {
+        const stW = stageDimsRef.current.width > 0 ? stageDimsRef.current.width : 640;
+        const stH = stageDimsRef.current.height > 0 ? stageDimsRef.current.height : 360;
+        const srcW = sourceDimsRef.current.width > 0 ? sourceDimsRef.current.width : 1280;
+        const srcH = sourceDimsRef.current.height > 0 ? sourceDimsRef.current.height : 720;
+        appliedRegion = scaleRegionToSource(selectedRegionRef.current, stW, stH, srcW, srcH);
+        const params = new URLSearchParams({
+          cropX: String(appliedRegion.x),
+          cropY: String(appliedRegion.y),
+          cropW: String(appliedRegion.width),
+          cropH: String(appliedRegion.height),
+        });
+        convertUrl = `/api/convert-mp4?${params.toString()}`;
+      }
+
+      const response = await fetch(convertUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
         body: rawArrayBuffer,
@@ -180,7 +220,8 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         sizeBytes: mp4Blob.size,
         durationSeconds: Math.max(1, durationSec),
         createdAt: new Date().toISOString(),
-        sourceType,
+        sourceType: activeSource,
+        region: appliedRegion,
         systemAudio,
         micAudio,
         includeCursor,
@@ -214,6 +255,22 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
 
     const vTrack = displayStream.getVideoTracks()[0] || null;
     displayTrackRef.current = vTrack;
+    if (vTrack && typeof vTrack.getSettings === 'function') {
+      const settings = vTrack.getSettings();
+      if (settings.width && settings.height) {
+        sourceDimsRef.current = { width: settings.width, height: settings.height };
+      } else {
+        sourceDimsRef.current = { width: 1280, height: 720 };
+      }
+    } else {
+      sourceDimsRef.current = { width: 1280, height: 720 };
+    }
+    if (stageRef.current) {
+      const rect = stageRef.current.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        stageDimsRef.current = { width: rect.width, height: rect.height };
+      }
+    }
 
     if (vTrack) {
       vTrack.onended = () => {
@@ -418,34 +475,104 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
 
   const sourceOptions: {
     id: CaptureSourceType;
+    testId: string;
     label: string;
     subtitle: string;
     icon: React.FC<{ className?: string }>;
   }[] = [
     {
       id: 'monitor',
+      testId: 'source-monitor-btn',
       label: 'Entire Screen',
       subtitle: 'Full desktop workspace',
       icon: Monitor,
     },
     {
       id: 'window',
+      testId: 'source-window-btn',
       label: 'Window',
       subtitle: 'Single Linux app window',
       icon: AppWindow,
     },
     {
       id: 'browser',
+      testId: 'source-browser-btn',
       label: 'Browser Tab',
       subtitle: 'Single web tab',
       icon: Globe,
     },
+    {
+      id: 'region',
+      testId: 'source-region-btn',
+      label: 'Select Area',
+      subtitle: 'Drag custom rectangle',
+      icon: Crop,
+    },
   ];
+
+  const getRelativeStagePoint = (e: React.MouseEvent<HTMLDivElement>): { x: number; y: number; w: number; h: number } => {
+    const el = stageRef.current || e.currentTarget;
+    const rect = el.getBoundingClientRect();
+    const w = rect.width > 0 ? rect.width : 640;
+    const h = rect.height > 0 ? rect.height : 360;
+    stageDimsRef.current = { width: w, height: h };
+    return {
+      x: Math.max(0, Math.min(w, e.clientX - rect.left)),
+      y: Math.max(0, Math.min(h, e.clientY - rect.top)),
+      w,
+      h,
+    };
+  };
+
+  const handleStageMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (isBusy || e.button !== 0) return;
+    const pt = getRelativeStagePoint(e);
+    setDragOrigin({ x: pt.x, y: pt.y });
+    setDragCurrent({ x: pt.x, y: pt.y });
+  };
+
+  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragOrigin) return;
+    const pt = getRelativeStagePoint(e);
+    setDragCurrent({ x: pt.x, y: pt.y });
+  };
+
+  const handleStageMouseUp = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!dragOrigin) return;
+    const pt = getRelativeStagePoint(e);
+    const normalized = normalizeRegionRect(dragOrigin.x, dragOrigin.y, pt.x, pt.y, pt.w, pt.h, 16);
+    if (normalized) {
+      setSelectedRegion(normalized);
+    }
+    setDragOrigin(null);
+    setDragCurrent(null);
+  };
+
+  const activeSelectionBox: RegionRect | null =
+    dragOrigin && dragCurrent
+      ? {
+          x: Math.round(Math.min(dragOrigin.x, dragCurrent.x)),
+          y: Math.round(Math.min(dragOrigin.y, dragCurrent.y)),
+          width: Math.round(Math.abs(dragCurrent.x - dragOrigin.x)),
+          height: Math.round(Math.abs(dragCurrent.y - dragOrigin.y)),
+        }
+      : selectedRegion;
+
+  const scaledPreviewRegion = selectedRegion
+    ? scaleRegionToSource(
+        selectedRegion,
+        stageDimsRef.current.width || 640,
+        stageDimsRef.current.height || 360,
+        sourceDimsRef.current.width || 1280,
+        sourceDimsRef.current.height || 720
+      )
+    : undefined;
 
   const detectedProtocol = systemInfo?.displayServer.protocol ?? 'headless';
   const pipelinePreview = buildLinuxCapturePipelineSummary({
     protocol: detectedProtocol,
     sourceType,
+    region: sourceType === 'region' ? scaledPreviewRegion : undefined,
     systemAudio,
     micAudio,
     includeCursor,
@@ -575,7 +702,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
               <div
                 role="group"
                 aria-label="Capture source"
-                className="grid grid-cols-1 sm:grid-cols-3 gap-2.5"
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2.5"
               >
                 {sourceOptions.map((opt) => {
                   const Icon = opt.icon;
@@ -584,6 +711,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                     <button
                       key={opt.id}
                       type="button"
+                      data-testid={opt.testId}
                       disabled={isBusy}
                       aria-pressed={selected}
                       onClick={() => setSourceType(opt.id)}
@@ -859,7 +987,9 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   ? 'Entire Screen'
                   : sourceType === 'window'
                     ? 'Window'
-                    : 'Browser Tab'}
+                    : sourceType === 'region'
+                      ? 'Select Area'
+                      : 'Browser Tab'}
               </span>
               <span aria-hidden="true">·</span>
               <span>{includeCursor ? 'Cursor Included' : 'Cursor Hidden'}</span>
@@ -909,26 +1039,98 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
             )}
 
             {/* Idle / Requesting State */}
-            {(studioState === 'idle' || studioState === 'requesting') && (
-              <div className="text-center px-8 max-w-md space-y-3">
-                <Monitor className="w-10 h-10 text-slate-500 mx-auto" aria-hidden="true" />
-                <p className="text-sm font-medium text-slate-200">
-                  Ready to record{' '}
-                  {sourceType === 'monitor'
-                    ? 'your entire screen'
-                    : sourceType === 'window'
-                      ? 'an application window'
-                      : 'a browser tab'}
-                </p>
-                <p className="text-xs text-slate-400 leading-relaxed">
-                  {systemAudio ? 'System audio on' : 'System audio muted'} ·{' '}
-                  {micAudio ? 'Microphone on' : 'Microphone off'} ·{' '}
-                  {includeCursor ? 'Mouse cursor visible' : 'Mouse cursor hidden'} · Exports as{' '}
-                  <span className="font-mono text-slate-300">.mp4</span>
-                </p>
-              </div>
-            )}
+            {(studioState === 'idle' || studioState === 'requesting') &&
+              (sourceType === 'region' ? (
+                <div
+                  ref={stageRef}
+                  data-testid="region-selector-stage"
+                  onMouseDown={handleStageMouseDown}
+                  onMouseMove={handleStageMouseMove}
+                  onMouseUp={handleStageMouseUp}
+                  onMouseLeave={handleStageMouseUp}
+                  className="relative w-full h-full min-h-[320px] select-none cursor-crosshair bg-slate-900 grid grid-cols-2 grid-rows-2"
+                >
+                  <div className="border-r border-b border-slate-700/60 bg-blue-950/35 p-3 text-[11px] font-mono text-slate-400">
+                    Q1 (0, 0)
+                  </div>
+                  <div className="border-b border-slate-700/60 bg-emerald-950/35 p-3 text-[11px] font-mono text-slate-400">
+                    Q2 (640, 0)
+                  </div>
+                  <div className="border-r border-slate-700/60 bg-amber-950/35 p-3 text-[11px] font-mono text-slate-400">
+                    Q3 (0, 360)
+                  </div>
+                  <div className="bg-purple-950/35 p-3 text-[11px] font-mono text-slate-400">
+                    Q4 (640, 360)
+                  </div>
+
+                  {!activeSelectionBox && (
+                    <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center text-center px-6 space-y-2">
+                      <Crop className="w-8 h-8 text-red-400" aria-hidden="true" />
+                      <p className="text-sm font-medium text-slate-100">
+                        Click and drag inside this stage to select a recording area
+                      </p>
+                      <p className="text-xs text-slate-400">
+                        Exports cropped H.264 + AAC <span className="font-mono">.mp4</span>
+                      </p>
+                    </div>
+                  )}
+
+                  {activeSelectionBox && (
+                    <div
+                      data-testid="region-selection-box"
+                      className="pointer-events-none absolute border-2 border-red-500 bg-red-500/15 shadow-xs"
+                      style={{
+                        left: `${activeSelectionBox.x}px`,
+                        top: `${activeSelectionBox.y}px`,
+                        width: `${activeSelectionBox.width}px`,
+                        height: `${activeSelectionBox.height}px`,
+                      }}
+                    />
+                  )}
+                </div>
+              ) : (
+                <div className="text-center px-8 max-w-md space-y-3">
+                  <Monitor className="w-10 h-10 text-slate-500 mx-auto" aria-hidden="true" />
+                  <p className="text-sm font-medium text-slate-200">
+                    Ready to record{' '}
+                    {sourceType === 'monitor'
+                      ? 'your entire screen'
+                      : sourceType === 'window'
+                        ? 'an application window'
+                        : 'a browser tab'}
+                  </p>
+                  <p className="text-xs text-slate-400 leading-relaxed">
+                    {systemAudio ? 'System audio on' : 'System audio muted'} ·{' '}
+                    {micAudio ? 'Microphone on' : 'Microphone off'} ·{' '}
+                    {includeCursor ? 'Mouse cursor visible' : 'Mouse cursor hidden'} · Exports as{' '}
+                    <span className="font-mono text-slate-300">.mp4</span>
+                  </p>
+                </div>
+              ))}
           </div>
+
+          {sourceType === 'region' && (studioState === 'idle' || studioState === 'requesting') && (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span
+                data-testid="region-dimensions-badge"
+                className="font-mono text-xs text-slate-700 bg-slate-100 px-2.5 py-1 rounded-md"
+              >
+                {activeSelectionBox
+                  ? `${activeSelectionBox.width}x${activeSelectionBox.height} at (${activeSelectionBox.x}, ${activeSelectionBox.y})`
+                  : 'No area selected (drag on preview stage)'}
+              </span>
+              <button
+                type="button"
+                data-testid="region-reset-btn"
+                disabled={isBusy || !selectedRegion}
+                onClick={() => setSelectedRegion(null)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 rounded-md transition-colors"
+              >
+                <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                <span>Reset Area</span>
+              </button>
+            </div>
+          )}
 
           {/* Bottom Bar: Audio Level Meter during recording OR Save MP4 actions when completed */}
           {(studioState === 'recording' || studioState === 'paused') && (

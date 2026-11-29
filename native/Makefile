@@ -28,7 +28,7 @@ $(TEST_BIN): tests/test_native_core.c src/core.c src/core.h | $(BIN_DIR)
 
 test: $(APP_BIN) $(TEST_BIN)
 	./$(TEST_BIN)
-	@sh -c 'Xvfb :96 -screen 0 1280x800x24 -nolisten tcp -ac >/dev/null 2>&1 & XPID=$$!; trap "kill $$XPID 2>/dev/null || true" EXIT; sleep 0.6; DISPLAY=:96 ./$(APP_BIN) --gui-self-test $(BIN_DIR)/gtk-selftest.png'
+	@sh -c 'Xvfb :96 -screen 0 1280x800x24 -nolisten tcp -ac >/dev/null 2>&1 & XPID=$$!; trap "kill $$XPID 2>/dev/null || true" EXIT; sleep 0.6; WAYLAND_DISPLAY= XDG_SESSION_TYPE=x11 DISPLAY=:96 ./$(APP_BIN) --gui-self-test $(BIN_DIR)/gtk-selftest.png'
 	@echo "[OK] Native GTK3 GUI self-test & X11grab MP4 capture verified."
 
 clean:

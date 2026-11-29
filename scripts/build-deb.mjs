@@ -396,8 +396,8 @@ Section: video
 Priority: optional
 Architecture: ${arch}
 Installed-Size: ${installedSizeKb}
-Depends: libc6, libgtk-3-bin, libx11-6, ffmpeg, x11-utils, pulseaudio-utils
-Recommends: gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, xdg-desktop-portal
+Depends: libc6, libgtk-3-bin, libx11-6, ffmpeg, x11-utils, pulseaudio-utils, gstreamer1.0-tools, gstreamer1.0-pipewire, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, xdg-desktop-portal
+Recommends: xdg-desktop-portal-gtk, pipewire
 Maintainer: ScreenRec Contributors <maintainers@screenrec.linux>
 Homepage: https://github.com/ddastoor/ScreenRec
 Description: Native GTK3 screen recorder for Debian-based Linux distributions

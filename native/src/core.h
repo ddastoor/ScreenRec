@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #ifndef SCREENREC_VERSION
-#define SCREENREC_VERSION "2.0.0"
+#define SCREENREC_VERSION "2.1.0"
 #endif
 
 typedef enum {
@@ -18,8 +18,17 @@ typedef enum {
 typedef enum {
     SR_SOURCE_SCREEN  = 0,
     SR_SOURCE_WINDOW  = 1,
-    SR_SOURCE_BROWSER = 2
+    SR_SOURCE_BROWSER = 2,
+    SR_SOURCE_REGION  = 3
 } SrCaptureSource;
+
+typedef struct {
+    int  x;
+    int  y;
+    int  width;
+    int  height;
+    bool valid;
+} SrRegionRect;
 
 typedef struct {
     SrDisplayProtocol protocol;
@@ -46,6 +55,8 @@ typedef struct {
 
 typedef struct {
     bool pulse_available;
+    bool has_sink_monitor;
+    bool has_mic_source;
     char default_sink_monitor[192];
     char default_mic_source[192];
     char audio_server_label[96];
@@ -123,5 +134,10 @@ void sr_shortcuts_init_defaults(SrShortcutConfig *cfg);
 bool sr_shortcuts_validate_no_duplicates(const SrShortcutConfig *cfg);
 bool sr_shortcuts_load(const char *path, SrShortcutConfig *cfg);
 bool sr_shortcuts_save(const char *path, const SrShortcutConfig *cfg);
+
+/* Rectangular area normalization, parsing, and Wayland GStreamer preflight */
+SrRegionRect sr_normalize_region_rect(int x1, int y1, int x2, int y2, int max_w, int max_h);
+bool sr_parse_region_string(const char *spec, int max_w, int max_h, SrRegionRect *out_rect);
+bool sr_check_wayland_gstreamer_ready(char *err_buf, size_t err_sz);
 
 #endif /* SCREENREC_CORE_H */

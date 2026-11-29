@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createApiApp } from '../src/server/createApp';
+import { convertBufferToMp4 } from '../src/server/mp4Converter';
 import { probeLinuxEnvironment, SERVER_APP_VERSION, SERVER_RELEASE_TAG } from '../src/server/systemProbe';
 
 async function withTestServer<T>(fn: (baseUrl: string) => Promise<T>): Promise<T> {
@@ -69,6 +70,25 @@ async function generateWebmSample(opts: {
     return await fs.readFile(samplePath);
   } finally {
     await fs.rm(tmpDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function inspectMp4WithFfmpeg(mp4Bytes: Buffer): Promise<string> {
+  assert.equal(mp4Bytes.subarray(4, 8).toString('ascii'), 'ftyp', 'Expected ISO BMFF ftyp header');
+  const tmpOut = path.join(
+    os.tmpdir(),
+    `verify-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.mp4`
+  );
+  await fs.writeFile(tmpOut, mp4Bytes);
+  try {
+    try {
+      execFileSync('ffmpeg', ['-i', tmpOut], { encoding: 'utf-8', stdio: 'pipe' });
+      return '';
+    } catch (e) {
+      return (e as { stderr?: string }).stderr || '';
+    }
+  } finally {
+    await fs.rm(tmpOut, { force: true });
   }
 }
 
@@ -158,25 +178,9 @@ test('POST /api/convert-mp4 converts WebM video+audio into valid H.264/AAC MP4',
     const mp4Bytes = Buffer.from(await res.arrayBuffer());
     assert.ok(mp4Bytes.byteLength > 500, 'Expected non-trivial MP4 byte size');
 
-    // Verify ISO Base Media File Format (MP4) 'ftyp' box header at bytes 4..8
-    const boxType = mp4Bytes.subarray(4, 8).toString('ascii');
-    assert.equal(boxType, 'ftyp');
-
-    // Verify streams inside the output MP4 contain h264 video and aac audio
-    const tmpOut = path.join(os.tmpdir(), `verify-${Date.now()}.mp4`);
-    await fs.writeFile(tmpOut, mp4Bytes);
-    try {
-      let ffmpegInspect = '';
-      try {
-        execFileSync('ffmpeg', ['-i', tmpOut], { encoding: 'utf-8', stdio: 'pipe' });
-      } catch (e) {
-        ffmpegInspect = (e as { stderr?: string }).stderr || '';
-      }
-      assert.match(ffmpegInspect, /Video: h264/);
-      assert.match(ffmpegInspect, /Audio: aac/);
-    } finally {
-      await fs.rm(tmpOut, { force: true });
-    }
+    const ffmpegInspect = await inspectMp4WithFfmpeg(mp4Bytes);
+    assert.match(ffmpegInspect, /Video: h264/);
+    assert.match(ffmpegInspect, /Audio: aac/);
   });
 });
 
@@ -197,17 +201,130 @@ test('POST /api/convert-mp4 handles silent video-only recordings and odd window 
 
     assert.equal(res.status, 200);
     const mp4Bytes = Buffer.from(await res.arrayBuffer());
-    assert.equal(mp4Bytes.subarray(4, 8).toString('ascii'), 'ftyp');
+    const ffmpegInspect = await inspectMp4WithFfmpeg(mp4Bytes);
+    assert.match(ffmpegInspect, /Video: h264/);
+    assert.match(ffmpegInspect, /320x240/);
   });
 });
 
-test('POST /api/convert-mp4 rejects empty payloads with 400 Bad Request', async () => {
+test('POST /api/convert-mp4 crops rectangular area with audio, odd dimensions, and out-of-bounds clamping', async () => {
+  const webmWithAudio = await generateWebmSample({ withAudio: true, width: 640, height: 360 });
+  const silentSmallWebm = await generateWebmSample({ withAudio: false, width: 320, height: 240 });
+
   await withTestServer(async (baseUrl) => {
-    const res = await fetch(`${baseUrl}/api/convert-mp4`, {
+    // 1. Even region crop with audio track
+    const evenRes = await fetch(
+      `${baseUrl}/api/convert-mp4?cropX=120&cropY=60&cropW=320&cropH=200`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(webmWithAudio),
+      }
+    );
+    assert.equal(evenRes.status, 200);
+    assert.match(evenRes.headers.get('content-type') || '', /video\/mp4/);
+    const evenInspect = await inspectMp4WithFfmpeg(Buffer.from(await evenRes.arrayBuffer()));
+    assert.match(evenInspect, /Video: h264/);
+    assert.match(evenInspect, /yuv420p/);
+    assert.match(evenInspect, /320x200/);
+    assert.match(evenInspect, /Audio: aac/);
+
+    // 2. Odd crop dimensions -> safely truncated to even H.264 dimensions (200x150)
+    const oddRes = await fetch(
+      `${baseUrl}/api/convert-mp4?cropX=40&cropY=30&cropW=201&cropH=151`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(webmWithAudio),
+      }
+    );
+    assert.equal(oddRes.status, 200);
+    const oddInspect = await inspectMp4WithFfmpeg(Buffer.from(await oddRes.arrayBuffer()));
+    assert.match(oddInspect, /Video: h264/);
+    assert.match(oddInspect, /200x150/);
+
+    // 3. Out-of-bounds crop width/height on 320x240 input -> clamped to 120x100
+    const clampedRes = await fetch(
+      `${baseUrl}/api/convert-mp4?cropX=200&cropY=140&cropW=400&cropH=300`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(silentSmallWebm),
+      }
+    );
+    assert.equal(clampedRes.status, 200);
+    const clampedInspect = await inspectMp4WithFfmpeg(Buffer.from(await clampedRes.arrayBuffer()));
+    assert.match(clampedInspect, /Video: h264/);
+    assert.match(clampedInspect, /120x100/);
+
+    // 4. Extreme out-of-bounds origin (500, 500) on 320x240 input -> clamped safely to 2x2 without crashing
+    const extremeRes = await fetch(
+      `${baseUrl}/api/convert-mp4?cropX=500&cropY=500&cropW=100&cropH=100`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(silentSmallWebm),
+      }
+    );
+    assert.equal(extremeRes.status, 200);
+    const extremeInspect = await inspectMp4WithFfmpeg(Buffer.from(await extremeRes.arrayBuffer()));
+    assert.match(extremeInspect, /Video: h264/);
+    assert.match(extremeInspect, /2x2/);
+  });
+});
+
+test('POST /api/convert-mp4 rejects empty payloads and invalid crop parameters with 400 Bad Request', async () => {
+  const validSample = await generateWebmSample({ withAudio: false, width: 160, height: 120 });
+
+  await withTestServer(async (baseUrl) => {
+    const emptyRes = await fetch(`${baseUrl}/api/convert-mp4`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/octet-stream' },
       body: new Uint8Array(0),
     });
-    assert.equal(res.status, 400);
+    assert.equal(emptyRes.status, 400);
+
+    const invalidQueries = [
+      '?cropX=10&cropY=10',
+      '?cropX=10&cropY=10&cropW=100',
+      '?cropX=abc&cropY=0&cropW=100&cropH=100',
+      '?cropX=10.5&cropY=0&cropW=100&cropH=100',
+      '?cropX=-1&cropY=0&cropW=100&cropH=100',
+      '?cropX=0&cropY=-5&cropW=100&cropH=100',
+      '?cropX=0&cropY=0&cropW=1&cropH=100',
+      '?cropX=0&cropY=0&cropW=100&cropH=0',
+    ];
+
+    for (const q of invalidQueries) {
+      const res = await fetch(`${baseUrl}/api/convert-mp4${q}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new Uint8Array(validSample),
+      });
+      assert.equal(res.status, 400, `Expected 400 Bad Request for query ${q}`);
+      const payload = (await res.json()) as { error?: string };
+      assert.ok(payload.error && payload.error.length > 0);
+    }
   });
+});
+
+test('convertBufferToMp4 validates input buffer size and crop rectangle parameters directly', async () => {
+  await assert.rejects(
+    () => convertBufferToMp4(Buffer.alloc(8)),
+    /empty or too small/i
+  );
+  await assert.rejects(
+    () =>
+      convertBufferToMp4(Buffer.alloc(64, 0x41), {
+        crop: { x: -1, y: 0, width: 100, height: 100 },
+      }),
+    /Invalid crop rectangle/i
+  );
+  await assert.rejects(
+    () =>
+      convertBufferToMp4(Buffer.alloc(64, 0x41), {
+        crop: { x: 0, y: 0, width: 1, height: 100 },
+      }),
+    /Invalid crop rectangle/i
+  );
 });

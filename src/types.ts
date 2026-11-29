@@ -1,5 +1,5 @@
 import type { DisplayDetectionResult } from './utils/displayServer';
-import type { CaptureSourceType } from './utils/recorderConfig';
+import type { CaptureSourceType, RegionRect } from './utils/recorderConfig';
 
 import type { ShortcutActionId } from './utils/shortcuts';
 
@@ -38,6 +38,7 @@ export interface RecordedClip {
   durationSeconds: number;
   createdAt: string;
   sourceType: CaptureSourceType;
+  region?: RegionRect;
   systemAudio: boolean;
   micAudio: boolean;
   includeCursor: boolean;

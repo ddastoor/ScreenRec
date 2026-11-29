@@ -122,7 +122,7 @@ void sr_detect_display_from_inputs(
     bool has_x11_disp = x11_display && x11_display[0] != '\0';
     bool has_x11_sock = first_x11_socket && first_x11_socket[0] != '\0';
 
-    bool has_wayland = sess_wayland || has_wl_disp || has_wl_sock || log_wayland;
+    bool has_wayland = sess_wayland || has_wl_disp || (!sess_x11 && (has_wl_sock || log_wayland));
     bool has_x11     = has_x11_disp || has_x11_sock || sess_x11 || log_x11;
 
     if (has_wayland) {
@@ -457,9 +457,9 @@ void sr_bootstrap_gui_environment(bool allow_privilege_drop, SrDisplayInfo *out_
 void sr_probe_audio_devices(SrAudioDevices *out_audio) {
     if (!out_audio) return;
     memset(out_audio, 0, sizeof(*out_audio));
-    out_audio->pulse_available = false;
-    copy_str(out_audio->default_sink_monitor, sizeof(out_audio->default_sink_monitor), "default");
-    copy_str(out_audio->default_mic_source, sizeof(out_audio->default_mic_source), "default");
+    out_audio->pulse_available  = false;
+    out_audio->has_sink_monitor = false;
+    out_audio->has_mic_source   = false;
     copy_str(out_audio->audio_server_label, sizeof(out_audio->audio_server_label), "PulseAudio / PipeWire");
 
     const char *rt = getenv("XDG_RUNTIME_DIR");
@@ -482,44 +482,70 @@ void sr_probe_audio_devices(SrAudioDevices *out_audio) {
         }
     }
 
-    char sink[160] = {0};
-    if (run_cmd_first_line("pactl get-default-sink 2>/dev/null", sink, sizeof(sink)) &&
-        strcmp(sink, "@DEFAULT_SINK@") != 0) {
-        snprintf(out_audio->default_sink_monitor, sizeof(out_audio->default_sink_monitor), "%s.monitor", sink);
-    } else if (run_cmd_first_line("pactl list short sources 2>/dev/null | awk '$2 ~ /\\.monitor$/ {print $2; exit}'", sink, sizeof(sink))) {
-        copy_str(out_audio->default_sink_monitor, sizeof(out_audio->default_sink_monitor), sink);
-    }
-
-    char def_mic[160] = {0};
-    if (run_cmd_first_line("pactl get-default-source 2>/dev/null", def_mic, sizeof(def_mic)) &&
-        strcmp(def_mic, "@DEFAULT_SOURCE@") != 0 &&
-        !strstr(def_mic, ".monitor")) {
-        copy_str(out_audio->default_mic_source, sizeof(out_audio->default_mic_source), def_mic);
-    }
+    char monitor_sources[16][192];
+    int monitor_count = 0;
 
     FILE *fp = popen("pactl list short sources 2>/dev/null", "r");
     if (fp) {
         char line[512];
-        while (fgets(line, sizeof(line), fp) && out_audio->mic_count < 16) {
+        while (fgets(line, sizeof(line), fp)) {
             char idx[32] = {0};
             char name[192] = {0};
             if (sscanf(line, "%31s %191s", idx, name) == 2) {
-                if (strstr(name, ".monitor") != NULL) continue;
-                int i = out_audio->mic_count++;
-                copy_str(out_audio->mic_sources[i], sizeof(out_audio->mic_sources[i]), name);
-                copy_str(out_audio->mic_labels[i], sizeof(out_audio->mic_labels[i]), name);
-                if (strcmp(out_audio->default_mic_source, "default") == 0) {
-                    copy_str(out_audio->default_mic_source, sizeof(out_audio->default_mic_source), name);
+                if (strstr(name, ".monitor") != NULL) {
+                    if (monitor_count < 16) {
+                        copy_str(monitor_sources[monitor_count++], sizeof(monitor_sources[0]), name);
+                    }
+                } else if (out_audio->mic_count < 16) {
+                    int i = out_audio->mic_count++;
+                    copy_str(out_audio->mic_sources[i], sizeof(out_audio->mic_sources[i]), name);
+                    copy_str(out_audio->mic_labels[i], sizeof(out_audio->mic_labels[i]), name);
+                    out_audio->has_mic_source = true;
                 }
             }
         }
         pclose(fp);
     }
 
+    char sink[160] = {0};
+    if (run_cmd_first_line("pactl get-default-sink 2>/dev/null", sink, sizeof(sink)) &&
+        strcmp(sink, "@DEFAULT_SINK@") != 0) {
+        char cand[192];
+        snprintf(cand, sizeof(cand), "%s.monitor", sink);
+        for (int i = 0; i < monitor_count; i++) {
+            if (strcmp(monitor_sources[i], cand) == 0) {
+                copy_str(out_audio->default_sink_monitor, sizeof(out_audio->default_sink_monitor), cand);
+                out_audio->has_sink_monitor = true;
+                break;
+            }
+        }
+    }
+    if (!out_audio->has_sink_monitor && monitor_count > 0) {
+        copy_str(out_audio->default_sink_monitor, sizeof(out_audio->default_sink_monitor), monitor_sources[0]);
+        out_audio->has_sink_monitor = true;
+    }
+
+    char def_mic[160] = {0};
+    if (run_cmd_first_line("pactl get-default-source 2>/dev/null", def_mic, sizeof(def_mic)) &&
+        strcmp(def_mic, "@DEFAULT_SOURCE@") != 0 &&
+        !strstr(def_mic, ".monitor")) {
+        for (int i = 0; i < out_audio->mic_count; i++) {
+            if (strcmp(out_audio->mic_sources[i], def_mic) == 0) {
+                copy_str(out_audio->default_mic_source, sizeof(out_audio->default_mic_source), def_mic);
+                out_audio->has_mic_source = true;
+                break;
+            }
+        }
+    }
+    if (out_audio->default_mic_source[0] == '\0' && out_audio->has_mic_source && out_audio->mic_count > 0) {
+        copy_str(out_audio->default_mic_source, sizeof(out_audio->default_mic_source), out_audio->mic_sources[0]);
+    }
+
     if (out_audio->mic_count == 0) {
         out_audio->mic_count = 1;
-        copy_str(out_audio->mic_sources[0], sizeof(out_audio->mic_sources[0]), "default");
-        copy_str(out_audio->mic_labels[0], sizeof(out_audio->mic_labels[0]), "Default System Microphone");
+        out_audio->has_mic_source = false;
+        out_audio->mic_sources[0][0] = '\0';
+        copy_str(out_audio->mic_labels[0], sizeof(out_audio->mic_labels[0]), "No Microphone Detected");
     }
 }
 
@@ -652,7 +678,7 @@ static void argv_push(ArgvBuilder *b, const char *arg) {
     b->items[b->count]   = NULL;
 }
 
-static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg) {
+static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg, bool apply_crop) {
     const char *sink = (cfg->sink_monitor && cfg->sink_monitor[0]) ? cfg->sink_monitor : "default";
     const char *mic  = (cfg->mic_source && cfg->mic_source[0]) ? cfg->mic_source : "default";
 
@@ -673,8 +699,21 @@ static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg
         argv_push(b, mic);
     }
 
-    argv_push(b, "-vf");
-    argv_push(b, "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+    if (apply_crop && cfg->source == SR_SOURCE_REGION && cfg->capture_width > 0 && cfg->capture_height > 0) {
+        int cw = (cfg->capture_width / 2) * 2;
+        int ch = (cfg->capture_height / 2) * 2;
+        int cx = cfg->capture_x >= 0 ? cfg->capture_x : 0;
+        int cy = cfg->capture_y >= 0 ? cfg->capture_y : 0;
+        if (cw < 2) cw = 2;
+        if (ch < 2) ch = 2;
+        char vf_buf[160];
+        snprintf(vf_buf, sizeof(vf_buf), "crop=%d:%d:%d:%d,scale=trunc(iw/2)*2:trunc(ih/2)*2", cw, ch, cx, cy);
+        argv_push(b, "-vf");
+        argv_push(b, vf_buf);
+    } else {
+        argv_push(b, "-vf");
+        argv_push(b, "scale=trunc(iw/2)*2:trunc(ih/2)*2");
+    }
     argv_push(b, "-c:v");
     argv_push(b, "libx264");
     argv_push(b, "-preset");
@@ -715,6 +754,8 @@ char **sr_build_x11_ffmpeg_argv(const SrCaptureConfig *cfg) {
 
     int w = cfg->capture_width > 0 ? (cfg->capture_width / 2) * 2 : 1280;
     int h = cfg->capture_height > 0 ? (cfg->capture_height / 2) * 2 : 720;
+    if (w < 2) w = 2;
+    if (h < 2) h = 2;
     int x = cfg->capture_x >= 0 ? cfg->capture_x : 0;
     int y = cfg->capture_y >= 0 ? cfg->capture_y : 0;
 
@@ -740,7 +781,7 @@ char **sr_build_x11_ffmpeg_argv(const SrCaptureConfig *cfg) {
     argv_push(&b, "-i");
     argv_push(&b, input_spec);
 
-    append_audio_and_mp4_args(&b, cfg);
+    append_audio_and_mp4_args(&b, cfg, false);
     return b.items;
 }
 
@@ -757,7 +798,7 @@ char **sr_build_wayland_ffmpeg_argv(const SrCaptureConfig *cfg) {
     argv_push(&b, "-i");
     argv_push(&b, "pipe:0");
 
-    append_audio_and_mp4_args(&b, cfg);
+    append_audio_and_mp4_args(&b, cfg, true);
     return b.items;
 }
 
@@ -773,6 +814,7 @@ void sr_make_default_mp4_filename(SrCaptureSource source, char *buf, size_t buf_
     const char *tag = "screen";
     if (source == SR_SOURCE_WINDOW) tag = "window";
     else if (source == SR_SOURCE_BROWSER) tag = "tab";
+    else if (source == SR_SOURCE_REGION) tag = "region";
 
     time_t now = time(NULL);
     struct tm tmv;
@@ -878,5 +920,103 @@ bool sr_shortcuts_save(const char *path, const SrShortcutConfig *cfg) {
     fprintf(fp, "toggle_mic=%s\n", cfg->toggle_mic);
     fprintf(fp, "toggle_cursor=%s\n", cfg->toggle_cursor);
     fclose(fp);
+    return true;
+}
+
+SrRegionRect sr_normalize_region_rect(int x1, int y1, int x2, int y2, int max_w, int max_h) {
+    SrRegionRect out = { 0, 0, 0, 0, false };
+    if (max_w < 16 || max_h < 16) return out;
+
+    int left   = x1 < x2 ? x1 : x2;
+    int right  = x1 > x2 ? x1 : x2;
+    int top    = y1 < y2 ? y1 : y2;
+    int bottom = y1 > y2 ? y1 : y2;
+
+    if (left < 0) left = 0;
+    if (top < 0) top = 0;
+    if (right > max_w) right = max_w;
+    if (bottom > max_h) bottom = max_h;
+
+    int raw_w = right - left;
+    int raw_h = bottom - top;
+    if (raw_w < 16 || raw_h < 16) return out;
+
+    int even_w = (raw_w / 2) * 2;
+    int even_h = (raw_h / 2) * 2;
+    if (even_w < 16 || even_h < 16) return out;
+
+    out.x      = left;
+    out.y      = top;
+    out.width  = even_w;
+    out.height = even_h;
+    out.valid  = true;
+    return out;
+}
+
+bool sr_parse_region_string(const char *spec, int max_w, int max_h, SrRegionRect *out_rect) {
+    if (!spec || !spec[0] || !out_rect) return false;
+    memset(out_rect, 0, sizeof(*out_rect));
+
+    int x = 0, y = 0, w = 0, h = 0;
+    char extra = '\0';
+    bool parsed = false;
+
+    if (sscanf(spec, " %d , %d , %d , %d %c", &x, &y, &w, &h, &extra) == 4) {
+        parsed = true;
+    } else if (sscanf(spec, " %dx%d+%d+%d %c", &w, &h, &x, &y, &extra) == 4) {
+        parsed = true;
+    }
+
+    if (!parsed || w <= 0 || h <= 0) return false;
+
+    SrRegionRect norm = sr_normalize_region_rect(x, y, x + w, y + h, max_w, max_h);
+    if (!norm.valid) return false;
+    *out_rect = norm;
+    return true;
+}
+
+bool sr_check_wayland_gstreamer_ready(char *err_buf, size_t err_sz) {
+    if (err_buf && err_sz > 0) err_buf[0] = '\0';
+
+    if (system("command -v gst-launch-1.0 >/dev/null 2>&1") != 0) {
+        if (err_buf && err_sz > 0) {
+            snprintf(
+                err_buf,
+                err_sz,
+                "Missing gst-launch-1.0 (install gstreamer1.0-tools)."
+            );
+        }
+        return false;
+    }
+    if (system("gst-inspect-1.0 pipewiresrc >/dev/null 2>&1") != 0) {
+        if (err_buf && err_sz > 0) {
+            snprintf(
+                err_buf,
+                err_sz,
+                "Missing GStreamer PipeWire source 'pipewiresrc' (install gstreamer1.0-pipewire)."
+            );
+        }
+        return false;
+    }
+    if (system("gst-inspect-1.0 videoconvert >/dev/null 2>&1") != 0) {
+        if (err_buf && err_sz > 0) {
+            snprintf(
+                err_buf,
+                err_sz,
+                "Missing GStreamer 'videoconvert' plugin (install gstreamer1.0-plugins-base)."
+            );
+        }
+        return false;
+    }
+    if (system("gst-inspect-1.0 matroskamux >/dev/null 2>&1") != 0) {
+        if (err_buf && err_sz > 0) {
+            snprintf(
+                err_buf,
+                err_sz,
+                "Missing GStreamer 'matroskamux' plugin (install gstreamer1.0-plugins-good)."
+            );
+        }
+        return false;
+    }
     return true;
 }

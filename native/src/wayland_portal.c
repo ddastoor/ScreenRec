@@ -87,6 +87,43 @@ static void build_expected_request_path(
     );
 }
 
+static void close_portal_session_sync(GDBusConnection *conn, const char *session_handle) {
+    if (!conn || !session_handle || session_handle[0] == '\0') return;
+    GVariant *ret = g_dbus_connection_call_sync(
+        conn,
+        PORTAL_BUS_NAME,
+        session_handle,
+        "org.freedesktop.portal.Session",
+        "Close",
+        NULL,
+        NULL,
+        G_DBUS_CALL_FLAGS_NONE,
+        2000,
+        NULL,
+        NULL
+    );
+    if (ret) g_variant_unref(ret);
+}
+
+void sr_wayland_portal_close_screencast(SrWaylandPortalStream *stream) {
+    if (!stream) return;
+    if (stream->pipewire_fd >= 0) {
+        close(stream->pipewire_fd);
+        stream->pipewire_fd = -1;
+    }
+    if (stream->session_handle[0] != '\0') {
+        GError *err = NULL;
+        GDBusConnection *conn = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, &err);
+        if (conn) {
+            close_portal_session_sync(conn, stream->session_handle);
+            g_object_unref(conn);
+        }
+        if (err) g_error_free(err);
+        stream->session_handle[0] = '\0';
+    }
+    stream->node_id = 0;
+}
+
 bool sr_wayland_portal_open_screencast(
     SrCaptureSource        source,
     bool                   include_cursor,
@@ -127,7 +164,7 @@ bool sr_wayland_portal_open_screencast(
         "Response",
         req_path1,
         NULL,
-        G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE,
+        G_DBUS_SIGNAL_FLAGS_NONE,
         on_portal_request_response,
         &w1,
         NULL
@@ -212,13 +249,13 @@ bool sr_wayland_portal_open_screencast(
         "Response",
         req_path2,
         NULL,
-        G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE,
+        G_DBUS_SIGNAL_FLAGS_NONE,
         on_portal_request_response,
         &w2,
         NULL
     );
 
-    uint32_t source_types = (source == SR_SOURCE_SCREEN) ? 1u : 2u;
+    uint32_t source_types = (source == SR_SOURCE_SCREEN || source == SR_SOURCE_REGION) ? 1u : 2u;
     uint32_t cursor_mode  = include_cursor ? 2u : 1u;
 
     GVariantBuilder opt2;
@@ -251,6 +288,7 @@ bool sr_wayland_portal_open_screencast(
         if (err) g_error_free(err);
         g_dbus_connection_signal_unsubscribe(conn, sub2);
         g_main_loop_unref(w2.loop);
+        close_portal_session_sync(conn, session_handle);
         g_object_unref(conn);
         return false;
     }
@@ -269,6 +307,7 @@ bool sr_wayland_portal_open_screencast(
             sizeof(out_stream->error_message),
             "Wayland portal SelectSources was rejected."
         );
+        close_portal_session_sync(conn, session_handle);
         g_object_unref(conn);
         return false;
     }
@@ -286,7 +325,7 @@ bool sr_wayland_portal_open_screencast(
         "Response",
         req_path3,
         NULL,
-        G_DBUS_SIGNAL_FLAGS_NO_MATCH_RULE,
+        G_DBUS_SIGNAL_FLAGS_NONE,
         on_portal_request_response,
         &w3,
         NULL
@@ -319,6 +358,7 @@ bool sr_wayland_portal_open_screencast(
         if (err) g_error_free(err);
         g_dbus_connection_signal_unsubscribe(conn, sub3);
         g_main_loop_unref(w3.loop);
+        close_portal_session_sync(conn, session_handle);
         g_object_unref(conn);
         return false;
     }
@@ -337,6 +377,7 @@ bool sr_wayland_portal_open_screencast(
             sizeof(out_stream->error_message),
             "Screen or window selection was canceled."
         );
+        close_portal_session_sync(conn, session_handle);
         g_object_unref(conn);
         return false;
     }
@@ -362,6 +403,7 @@ bool sr_wayland_portal_open_screencast(
             sizeof(out_stream->error_message),
             "Wayland portal did not return any PipeWire stream node."
         );
+        close_portal_session_sync(conn, session_handle);
         g_object_unref(conn);
         return false;
     }
@@ -396,6 +438,7 @@ bool sr_wayland_portal_open_screencast(
         if (err) g_error_free(err);
         if (ret4) g_variant_unref(ret4);
         if (fd_list) g_object_unref(fd_list);
+        close_portal_session_sync(conn, session_handle);
         g_object_unref(conn);
         return false;
     }
@@ -406,7 +449,6 @@ bool sr_wayland_portal_open_screencast(
 
     int pw_fd = g_unix_fd_list_get(fd_list, fd_index, &err);
     g_object_unref(fd_list);
-    g_object_unref(conn);
 
     if (pw_fd < 0) {
         snprintf(
@@ -416,10 +458,14 @@ bool sr_wayland_portal_open_screencast(
             err ? err->message : "invalid fd"
         );
         if (err) g_error_free(err);
+        close_portal_session_sync(conn, session_handle);
+        g_object_unref(conn);
         return false;
     }
+    g_object_unref(conn);
 
     out_stream->pipewire_fd = pw_fd;
     out_stream->node_id     = node_id;
+    snprintf(out_stream->session_handle, sizeof(out_stream->session_handle), "%s", session_handle);
     return true;
 }

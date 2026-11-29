@@ -1,3 +1,5 @@
+import type { RegionRect } from './recorderConfig';
+
 export type DisplayProtocol = 'wayland' | 'x11' | 'headless';
 
 export interface DisplayEnvInput {
@@ -28,7 +30,8 @@ export interface DisplayDetectionResult {
 
 export interface LinuxCaptureCommandOptions {
   protocol: DisplayProtocol;
-  sourceType: 'monitor' | 'window' | 'browser';
+  sourceType: 'monitor' | 'window' | 'browser' | 'region';
+  region?: RegionRect;
   systemAudio: boolean;
   micAudio: boolean;
   includeCursor: boolean;
@@ -205,8 +208,16 @@ export function buildLinuxCapturePipelineSummary(opts: LinuxCaptureCommandOption
 
   if (opts.protocol === 'x11') {
     const disp = opts.x11Display || ':0.0';
-    const inputTarget =
-      opts.sourceType === 'window' ? `-window_id $(xdotool selectwindow) -i ${disp}` : `-i ${disp}`;
+    let inputTarget = `-i ${disp}`;
+    if (opts.sourceType === 'window') {
+      inputTarget = `-window_id $(xdotool selectwindow) -i ${disp}`;
+    } else if (opts.sourceType === 'region' && opts.region) {
+      const rw = Math.max(2, Math.floor(opts.region.width / 2) * 2);
+      const rh = Math.max(2, Math.floor(opts.region.height / 2) * 2);
+      const rx = Math.max(0, Math.floor(opts.region.x));
+      const ry = Math.max(0, Math.floor(opts.region.y));
+      inputTarget = `-video_size ${rw}x${rh} -i ${disp}+${rx},${ry}`;
+    }
     return [
       'ffmpeg -y',
       `-f x11grab -framerate 30 -draw_mouse ${cursorFlag} ${inputTarget}`,
@@ -221,12 +232,22 @@ export function buildLinuxCapturePipelineSummary(opts: LinuxCaptureCommandOption
   }
 
   if (opts.protocol === 'wayland') {
-    const portalSourceType = opts.sourceType === 'window' ? '2 (Window)' : '1 (Monitor)';
+    const portalSourceType =
+      opts.sourceType === 'window' || opts.sourceType === 'browser' ? '2 (Window)' : '1 (Monitor)';
     const portalCursorMode = opts.includeCursor ? '2 (Embedded)' : '1 (Hidden)';
+    let cropFilter = '';
+    if (opts.sourceType === 'region' && opts.region) {
+      const rw = Math.max(2, Math.floor(opts.region.width / 2) * 2);
+      const rh = Math.max(2, Math.floor(opts.region.height / 2) * 2);
+      const rx = Math.max(0, Math.floor(opts.region.x));
+      const ry = Math.max(0, Math.floor(opts.region.y));
+      cropFilter = `-vf crop=${rw}:${rh}:${rx}:${ry}`;
+    }
     return [
       `# xdg-desktop-portal ScreenCast: source_type=${portalSourceType}, cursor_mode=${portalCursorMode}`,
-      'ffmpeg -y -f pipewire -i pipewire-node',
+      'gst-launch-1.0 -q -e pipewiresrc ! videoconvert ! video/x-raw,format=I420 ! matroskamux streamable=true ! fdsink fd=1 | ffmpeg -y -f matroska -i pipe:0',
       ...audioInputs,
+      cropFilter,
       '-c:v libx264 -preset veryfast -pix_fmt yuv420p',
       audioCodecArgs,
       '-movflags +faststart',

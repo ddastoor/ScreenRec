@@ -76,6 +76,9 @@ test('updates custom shortcut bindings and prevents duplicate key conflicts', ()
     assert.match(conflict.error, /already assigned/i);
   }
 
+  const empty = updateShortcutBinding(DEFAULT_SHORTCUTS, 'togglePause', '   ');
+  assert.equal(empty.ok, false);
+
   const valid = updateShortcutBinding(DEFAULT_SHORTCUTS, 'togglePause', 'F8');
   assert.equal(valid.ok, true);
   if (valid.ok) {
@@ -84,6 +87,15 @@ test('updates custom shortcut bindings and prevents duplicate key conflicts', ()
     const restored = parseStoredShortcuts(serialized);
     assert.equal(restored.find((b) => b.action === 'togglePause')?.combo, 'F8');
   }
+
+  // Corrupted or conflicting stored JSON falls back cleanly to defaults
+  const corrupted = parseStoredShortcuts('{not-json');
+  assert.equal(corrupted.find((b) => b.action === 'toggleRecord')?.combo, 'F9');
+  const dupStored = parseStoredShortcuts(
+    JSON.stringify({ toggleRecord: 'F8', togglePause: 'f8' })
+  );
+  assert.equal(dupStored.find((b) => b.action === 'toggleRecord')?.combo, 'F8');
+  assert.equal(dupStored.find((b) => b.action === 'togglePause')?.combo, 'F10');
 });
 
 test('formats Electron globalShortcut accelerators cleanly', () => {

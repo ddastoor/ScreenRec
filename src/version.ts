@@ -1,6 +1,6 @@
 declare const __APP_VERSION__: string | undefined;
 
-export const FALLBACK_APP_VERSION = '2.0.0';
+export const FALLBACK_APP_VERSION = '2.1.0';
 
 export const APP_VERSION: string =
   typeof __APP_VERSION__ === 'string' && __APP_VERSION__.trim().length > 0

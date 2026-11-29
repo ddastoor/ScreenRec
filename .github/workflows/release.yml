@@ -61,7 +61,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libgtk-3-dev libx11-dev \
-            xvfb x11-utils pulseaudio-utils ffmpeg dpkg file
+            xvfb x11-utils pulseaudio-utils ffmpeg dpkg file \
+            gstreamer1.0-tools gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-good
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -120,8 +121,9 @@ jobs:
 
             **Highlights:**
             - Natively compiled **C11 + GTK3 ELF binary** (`/usr/bin/screenrec`) — no Electron or localhost browser wrapper
-            - Automatic **Wayland** (`xdg-desktop-portal` + PipeWire) and **X11** (`x11grab`) detection on GUI startup
-            - Record **Entire Screen**, **Application Window**, or **Browser Tab / Window**
+            - Automatic **Wayland** (`xdg-desktop-portal` + PipeWire via GStreamer `I420`/`matroskamux`) and **X11** (`x11grab`) detection on GUI startup
+            - Record **Entire Screen**, **Application Window**, **Browser Tab / Window**, or **Mouse-Selected Rectangular Area (`Select Area`)**
+            - Restored native **Minimize**, **Maximize / Restore**, and **Close** window header bar controls
             - **System Audio** capture + optional **Microphone** voiceover mixing
             - **Mouse Cursor** include/exclude toggle & global power-user shortcuts (`F9` / `F10`)
             - Direct **MP4** (`H.264` + `AAC`) export via native GTK Save dialog
