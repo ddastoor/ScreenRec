@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #ifndef SCREENREC_VERSION
-#define SCREENREC_VERSION "2.1.0"
+#define SCREENREC_VERSION "2.2.0"
 #endif
 
 typedef enum {

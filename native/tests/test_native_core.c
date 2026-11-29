@@ -266,16 +266,20 @@ static void test_ffmpeg_argv_builders(void) {
 
     char **x11_argv = sr_build_x11_ffmpeg_argv(&x11_cfg);
     assert(x11_argv != NULL);
+    assert(argv_contains_pair(x11_argv, "-nostats", "-loglevel"));
+    assert(argv_contains_pair(x11_argv, "-loglevel", "error"));
     assert(argv_contains_pair(x11_argv, "-f", "x11grab"));
     assert(argv_contains_pair(x11_argv, "-draw_mouse", "0"));
     assert(argv_contains_pair(x11_argv, "-video_size", "1364x768"));
     assert(argv_contains_pair(x11_argv, "-i", ":0+100,50"));
     assert(argv_contains_pair(x11_argv, "-i", "alsa_output.analog.monitor"));
     assert(argv_contains_pair(x11_argv, "-i", "alsa_input.usb_mic"));
+    assert(argv_contains(x11_argv, "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=2[aout]"));
     assert(argv_contains_pair(x11_argv, "-c:v", "libx264"));
     assert(argv_contains_pair(x11_argv, "-pix_fmt", "yuv420p"));
     assert(argv_contains_pair(x11_argv, "-c:a", "aac"));
     assert(argv_contains_pair(x11_argv, "-movflags", "+faststart"));
+    assert(!argv_contains(x11_argv, "-shortest"));
     sr_free_argv(x11_argv);
 
     /* 2. X11 Rectangular Region with odd dims, negative clamping, and tiny-size clamping */
@@ -328,6 +332,8 @@ static void test_ffmpeg_argv_builders(void) {
     };
     char **wl_argv = sr_build_wayland_ffmpeg_argv(&wl_cfg);
     assert(wl_argv != NULL);
+    assert(argv_contains_pair(wl_argv, "-nostats", "-loglevel"));
+    assert(argv_contains_pair(wl_argv, "-loglevel", "error"));
     assert(argv_contains_pair(wl_argv, "-f", "matroska"));
     assert(argv_contains_pair(wl_argv, "-i", "pipe:0"));
     const char *wl_vf = argv_get_flag_value(wl_argv, "-vf");
@@ -335,6 +341,7 @@ static void test_ffmpeg_argv_builders(void) {
     assert(strstr(wl_vf, "crop=") == NULL);
     assert(strstr(wl_vf, "scale=trunc(iw/2)*2:trunc(ih/2)*2") != NULL);
     assert(argv_contains(wl_argv, "-an"));
+    assert(!argv_contains(wl_argv, "-shortest"));
     sr_free_argv(wl_argv);
 
     /* 4. Wayland Rectangular Region (silent, odd dimensions clamped to even crop=W:H:X:Y) */
@@ -358,6 +365,7 @@ static void test_ffmpeg_argv_builders(void) {
     assert(strstr(reg_vf, "crop=320:240:100:80") != NULL);
     assert(strstr(reg_vf, "scale=trunc(iw/2)*2:trunc(ih/2)*2") != NULL);
     assert(argv_contains(wl_reg_argv, "-an"));
+    assert(!argv_contains(wl_reg_argv, "-shortest"));
     sr_free_argv(wl_reg_argv);
 
     /* 5. Wayland Rectangular Region with system audio only, mic only, and both system+mic */
@@ -378,6 +386,7 @@ static void test_ffmpeg_argv_builders(void) {
     assert(count_occurrences(wl_sys_argv, "-f", "pulse") == 1);
     assert(argv_contains_pair(wl_sys_argv, "-i", "pipewire.sink.monitor"));
     assert(argv_contains_pair(wl_sys_argv, "-c:a", "aac"));
+    assert(argv_contains(wl_sys_argv, "-shortest"));
     const char *sys_vf = argv_get_flag_value(wl_sys_argv, "-vf");
     assert(sys_vf != NULL && strstr(sys_vf, "crop=400:300:0:0") != NULL);
     sr_free_argv(wl_sys_argv);
@@ -401,6 +410,8 @@ static void test_ffmpeg_argv_builders(void) {
     assert(argv_contains_pair(wl_both_argv, "-i", "pipewire.sink.monitor"));
     assert(argv_contains_pair(wl_both_argv, "-i", "alsa_input.usb_mic"));
     assert(argv_contains(wl_both_argv, "-filter_complex"));
+    assert(argv_contains(wl_both_argv, "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=2[aout]"));
+    assert(argv_contains(wl_both_argv, "-shortest"));
     assert(argv_contains_pair(wl_both_argv, "-map", "0:v"));
     assert(argv_contains_pair(wl_both_argv, "-map", "[aout]"));
     const char *both_vf = argv_get_flag_value(wl_both_argv, "-vf");

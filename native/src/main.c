@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <gdk/gdk.h>
+#include <glib-unix.h>
 #include <gtk/gtk.h>
 #include <signal.h>
 #include <stdio.h>
@@ -57,10 +58,16 @@ typedef struct {
     GPid                  ffmpeg_pid;
     int                   ffmpeg_stdin_fd;
     int                   ff_stderr_fd;
+    guint                 ff_stderr_watch_id;
     guint                 ff_watch_id;
     GPid                  gst_pid;
     int                   gst_stderr_fd;
+    guint                 gst_stderr_watch_id;
     guint                 gst_watch_id;
+    GPid                  audio_keepalive_pid;
+    guint                 finalize_watchdog_id;
+    guint                 finalize_nudge_id;
+    int                   finalize_ticks;
     SrWaylandPortalStream active_portal;
     char                  last_capture_error[512];
     int                   elapsed_seconds;
@@ -72,6 +79,11 @@ typedef struct {
     GtkWidget        *window;
     GtkWidget        *header_bar;
     GtkWidget        *timer_label;
+    GtkWidget        *btn_win_minimize;
+    GtkWidget        *btn_win_restore;
+    GtkWidget        *btn_win_maximize;
+    GtkWidget        *btn_win_close;
+    bool              is_maximized;
     GtkWidget        *display_badge_label;
     GtkWidget        *display_detail_label;
 
@@ -128,7 +140,11 @@ static const char *APP_CSS =
     ".sr-seg-btn:checked { background-image: none; background-color: #0f172a; color: #ffffff; border-color: #0f172a; }"
     ".sr-rec-btn { background-image: none; background-color: #dc2626; color: #ffffff; font-weight: 700; border-radius: 8px; padding: 9px 14px; border: none; }"
     ".sr-rec-btn:hover { background-color: #b91c1c; }"
-    ".sr-stop-btn { background-image: none; background-color: #0f172a; color: #ffffff; font-weight: 700; border-radius: 8px; padding: 9px 14px; border: none; }";
+    ".sr-stop-btn { background-image: none; background-color: #0f172a; color: #ffffff; font-weight: 700; border-radius: 8px; padding: 9px 14px; border: none; }"
+    ".sr-win-btn { background-image: none; background-color: #f1f5f9; color: #1e293b; border: 1px solid #cbd5e1; border-radius: 6px; padding: 0; min-width: 28px; min-height: 28px; }"
+    ".sr-win-btn:hover { background-color: #e2e8f0; border-color: #94a3b8; }"
+    ".sr-win-btn-active { background-color: #e2e8f0; border-color: #64748b; }"
+    ".sr-win-close-btn:hover { background-image: none; background-color: #dc2626; border-color: #dc2626; color: #ffffff; }";
 
 static void format_accel_human(const char *accel, char *out, size_t out_sz) {
     guint keyval = 0;
@@ -310,6 +326,44 @@ static void close_fd_safe(int *fd_ptr) {
     }
 }
 
+static void remove_source_safe(guint *id_ptr) {
+    if (id_ptr && *id_ptr != 0) {
+        g_source_remove(*id_ptr);
+        *id_ptr = 0;
+    }
+}
+
+static void extract_last_nonempty_line(const char *raw, char *out_buf, size_t out_sz) {
+    if (!raw || !raw[0] || !out_buf || out_sz == 0) return;
+
+    char copy[4096];
+    size_t rlen = strlen(raw);
+    if (rlen >= sizeof(copy)) rlen = sizeof(copy) - 1;
+    memcpy(copy, raw, rlen);
+    copy[rlen] = '\0';
+
+    char *last = NULL;
+    char *p = copy;
+    while (*p) {
+        while (*p == '\r' || *p == '\n') p++;
+        if (!*p) break;
+        char *line = p;
+        while (*p && *p != '\r' && *p != '\n') p++;
+        if (*p) {
+            *p = '\0';
+            p++;
+        }
+        while (*line == ' ' || *line == '\t') line++;
+        if (*line) last = line;
+    }
+    if (last && last[0]) {
+        size_t len = strlen(last);
+        if (len >= out_sz) len = out_sz - 1;
+        memcpy(out_buf, last, len);
+        out_buf[len] = '\0';
+    }
+}
+
 static void drain_fd_last_line(int *fd_ptr, char *out_buf, size_t out_sz) {
     if (!fd_ptr || *fd_ptr < 0) return;
     int fd = *fd_ptr;
@@ -329,30 +383,105 @@ static void drain_fd_last_line(int *fd_ptr, char *out_buf, size_t out_sz) {
     close(fd);
     raw[total] = '\0';
 
-    if (!out_buf || out_sz == 0 || total == 0) return;
+    if (total > 0) {
+        extract_last_nonempty_line(raw, out_buf, out_sz);
+    }
+}
 
-    /* Extract the last non-empty diagnostic line */
-    char *last = NULL;
-    char *p = raw;
-    while (*p) {
-        while (*p == '\r' || *p == '\n') p++;
-        if (!*p) break;
-        char *line = p;
-        while (*p && *p != '\r' && *p != '\n') p++;
-        if (*p) {
-            *p = '\0';
-            p++;
+static gboolean on_stderr_fd_ready(gint fd, GIOCondition cond, gpointer user_data) {
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    char buf[4096];
+    bool eof = false;
+
+    while (1) {
+        ssize_t n = read(fd, buf, sizeof(buf) - 1);
+        if (n > 0) {
+            buf[n] = '\0';
+            extract_last_nonempty_line(buf, app->last_capture_error, sizeof(app->last_capture_error));
+        } else if (n == 0) {
+            eof = true;
+            break;
+        } else {
+            if (errno != EAGAIN && errno != EWOULDBLOCK) {
+                eof = true;
+            }
+            break;
         }
-        /* Trim leading spaces */
-        while (*line == ' ' || *line == '\t') line++;
-        if (*line) last = line;
     }
-    if (last && last[0]) {
-        size_t len = strlen(last);
-        if (len >= out_sz) len = out_sz - 1;
-        memcpy(out_buf, last, len);
-        out_buf[len] = '\0';
+
+    if (eof || (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL))) {
+        if (fd == app->ff_stderr_fd) {
+            app->ff_stderr_watch_id = 0;
+        } else if (fd == app->gst_stderr_fd) {
+            app->gst_stderr_watch_id = 0;
+        }
+        return G_SOURCE_REMOVE;
     }
+    return G_SOURCE_CONTINUE;
+}
+
+static void attach_stderr_watch(ScreenRecApp *app, int fd, guint *watch_id_out) {
+    if (fd < 0 || !watch_id_out) return;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0) {
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    }
+    *watch_id_out = g_unix_fd_add(fd, G_IO_IN | G_IO_HUP | G_IO_ERR, on_stderr_fd_ready, app);
+}
+
+static void start_audio_keepalive(ScreenRecApp *app, const char *sink_monitor) {
+    if (!app || app->audio_keepalive_pid > 0 || !sink_monitor || !sink_monitor[0]) return;
+    const char *suffix = ".monitor";
+    size_t slen = strlen(sink_monitor);
+    size_t mlen = strlen(suffix);
+    if (slen <= mlen || strcmp(sink_monitor + slen - mlen, suffix) != 0) {
+        return;
+    }
+
+    char sink_name[192];
+    size_t base_len = slen - mlen;
+    if (base_len >= sizeof(sink_name)) base_len = sizeof(sink_name) - 1;
+    memcpy(sink_name, sink_monitor, base_len);
+    sink_name[base_len] = '\0';
+
+    char dev_arg[224];
+    snprintf(dev_arg, sizeof(dev_arg), "--device=%s", sink_name);
+
+    char *ka_argv[] = {
+        "pacat",
+        "--playback",
+        dev_arg,
+        "--raw",
+        "--format=s16le",
+        "--rate=48000",
+        "--channels=2",
+        "--latency-msec=100",
+        "/dev/zero",
+        NULL
+    };
+
+    GPid pid = 0;
+    if (g_spawn_async(
+            NULL,
+            ka_argv,
+            NULL,
+            G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL,
+            NULL,
+            NULL,
+            &pid,
+            NULL
+        )) {
+        app->audio_keepalive_pid = pid;
+        g_usleep(25000);
+    }
+}
+
+static void stop_audio_keepalive(ScreenRecApp *app) {
+    if (!app || app->audio_keepalive_pid <= 0) return;
+    GPid pid = app->audio_keepalive_pid;
+    app->audio_keepalive_pid = 0;
+    kill(pid, SIGTERM);
+    g_spawn_close_pid(pid);
 }
 
 #ifdef GDK_WINDOWING_X11
@@ -858,6 +987,101 @@ static bool open_region_selection_overlay(ScreenRecApp *app, SrRegionRect *out_r
     return accepted;
 }
 
+static void cancel_finalize_watchdog(ScreenRecApp *app) {
+    if (!app) return;
+    remove_source_safe(&app->finalize_watchdog_id);
+    remove_source_safe(&app->finalize_nudge_id);
+    app->finalize_ticks = 0;
+}
+
+static gboolean on_gst_exited_nudge_ffmpeg(gpointer user_data) {
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    app->finalize_nudge_id = 0;
+    if (app->state == APP_STATE_FINALIZING && app->ffmpeg_pid > 0) {
+        kill(app->ffmpeg_pid, SIGINT);
+    }
+    return G_SOURCE_REMOVE;
+}
+
+static gboolean on_finalize_watchdog_tick(gpointer user_data) {
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    if (app->state != APP_STATE_FINALIZING) {
+        app->finalize_watchdog_id = 0;
+        return G_SOURCE_REMOVE;
+    }
+
+    app->finalize_ticks++;
+
+    if (app->finalize_ticks == 1) {
+        sr_wayland_portal_close_screencast(&app->active_portal);
+        if (app->gst_pid > 0) {
+            kill(app->gst_pid, SIGTERM);
+        }
+        if (app->ffmpeg_pid > 0) {
+            kill(app->ffmpeg_pid, SIGINT);
+        }
+        return G_SOURCE_CONTINUE;
+    }
+
+    if (app->finalize_ticks == 3) {
+        if (app->gst_pid > 0) {
+            kill(app->gst_pid, SIGKILL);
+        }
+        if (app->ffmpeg_pid > 0) {
+            kill(app->ffmpeg_pid, SIGTERM);
+        }
+        return G_SOURCE_CONTINUE;
+    }
+
+    if (app->finalize_ticks >= 5) {
+        app->finalize_watchdog_id = 0;
+        remove_source_safe(&app->finalize_nudge_id);
+        remove_source_safe(&app->timer_source_id);
+        remove_source_safe(&app->gst_watch_id);
+        remove_source_safe(&app->ff_watch_id);
+        remove_source_safe(&app->gst_stderr_watch_id);
+        remove_source_safe(&app->ff_stderr_watch_id);
+
+        if (app->gst_pid > 0) {
+            kill(app->gst_pid, SIGKILL);
+            int st = 0;
+            waitpid(app->gst_pid, &st, WNOHANG);
+            g_spawn_close_pid(app->gst_pid);
+            app->gst_pid = 0;
+        }
+        if (app->ffmpeg_pid > 0) {
+            kill(app->ffmpeg_pid, SIGKILL);
+            int st = 0;
+            waitpid(app->ffmpeg_pid, &st, WNOHANG);
+            g_spawn_close_pid(app->ffmpeg_pid);
+            app->ffmpeg_pid = 0;
+        }
+
+        close_fd_safe(&app->ffmpeg_stdin_fd);
+        drain_fd_last_line(&app->ff_stderr_fd, app->last_capture_error, sizeof(app->last_capture_error));
+        drain_fd_last_line(&app->gst_stderr_fd, app->last_capture_error, sizeof(app->last_capture_error));
+        stop_audio_keepalive(app);
+        sr_wayland_portal_close_screencast(&app->active_portal);
+
+        app->state          = APP_STATE_IDLE;
+        app->finalize_ticks = 0;
+        update_ui_state(app);
+
+        struct stat st;
+        if (app->temp_mp4_path[0] && stat(app->temp_mp4_path, &st) == 0 && st.st_size >= 64) {
+            prompt_save_mp4_dialog(app);
+        } else {
+            gtk_label_set_text(
+                GTK_LABEL(app->status_label),
+                "Finalizing timed out; capture process was terminated."
+            );
+        }
+        return G_SOURCE_REMOVE;
+    }
+
+    return G_SOURCE_CONTINUE;
+}
+
 static void on_gst_child_exited(GPid pid, gint status, gpointer user_data) {
     (void)status;
     ScreenRecApp *app = (ScreenRecApp *)user_data;
@@ -866,21 +1090,27 @@ static void on_gst_child_exited(GPid pid, gint status, gpointer user_data) {
         app->gst_pid = 0;
     }
     app->gst_watch_id = 0;
+    remove_source_safe(&app->gst_stderr_watch_id);
     drain_fd_last_line(&app->gst_stderr_fd, app->last_capture_error, sizeof(app->last_capture_error));
+
+    if (app->state == APP_STATE_FINALIZING && app->ffmpeg_pid > 0 && app->finalize_nudge_id == 0) {
+        app->finalize_nudge_id = g_timeout_add(450, on_gst_exited_nudge_ffmpeg, app);
+    }
 }
 
 static void on_ffmpeg_child_exited(GPid pid, gint status, gpointer user_data) {
     (void)status;
     ScreenRecApp *app = (ScreenRecApp *)user_data;
+    cancel_finalize_watchdog(app);
     g_spawn_close_pid(pid);
 
-    if (app->timer_source_id != 0) {
-        g_source_remove(app->timer_source_id);
-        app->timer_source_id = 0;
-    }
+    remove_source_safe(&app->timer_source_id);
     close_fd_safe(&app->ffmpeg_stdin_fd);
     app->ffmpeg_pid = 0;
     app->ff_watch_id = 0;
+
+    remove_source_safe(&app->ff_stderr_watch_id);
+    remove_source_safe(&app->gst_stderr_watch_id);
 
     char ff_err[512] = {0};
     char gst_err[512] = {0};
@@ -895,6 +1125,7 @@ static void on_ffmpeg_child_exited(GPid pid, gint status, gpointer user_data) {
     if (app->gst_pid > 0) {
         kill(app->gst_pid, SIGTERM);
     }
+    stop_audio_keepalive(app);
     sr_wayland_portal_close_screencast(&app->active_portal);
 
     bool was_stopping = (app->state == APP_STATE_FINALIZING);
@@ -997,6 +1228,10 @@ static bool start_wayland_recording(ScreenRecApp *app, const SrCaptureConfig *cf
         "do-timestamp=true",
         "always-copy=true",
         "!",
+        "videorate",
+        "!",
+        "video/x-raw,framerate=30/1",
+        "!",
         "videoconvert",
         "!",
         "video/x-raw,format=I420",
@@ -1047,6 +1282,11 @@ static bool start_wayland_recording(ScreenRecApp *app, const SrCaptureConfig *cf
 
     app->gst_stderr_fd = gst_stderr_fd;
     app->gst_watch_id  = g_child_watch_add(app->gst_pid, on_gst_child_exited, app);
+    attach_stderr_watch(app, app->gst_stderr_fd, &app->gst_stderr_watch_id);
+
+    if (cfg->system_audio) {
+        start_audio_keepalive(app, cfg->sink_monitor);
+    }
 
     int ff_err_pipe[2] = { -1, -1 };
     if (pipe(ff_err_pipe) == 0) {
@@ -1077,6 +1317,7 @@ static bool start_wayland_recording(ScreenRecApp *app, const SrCaptureConfig *cf
         if (app->gst_pid > 0) {
             kill(app->gst_pid, SIGTERM);
         }
+        stop_audio_keepalive(app);
         sr_wayland_portal_close_screencast(&app->active_portal);
         char msg[320];
         snprintf(msg, sizeof(msg), "Failed to launch FFmpeg MP4 encoder: %s", err ? err->message : "error");
@@ -1088,6 +1329,7 @@ static bool start_wayland_recording(ScreenRecApp *app, const SrCaptureConfig *cf
     app->ff_stderr_fd    = ff_err_pipe[0];
     app->ffmpeg_stdin_fd = -1;
     app->ff_watch_id     = g_child_watch_add(app->ffmpeg_pid, on_ffmpeg_child_exited, app);
+    attach_stderr_watch(app, app->ff_stderr_fd, &app->ff_stderr_watch_id);
     return true;
 }
 
@@ -1127,6 +1369,10 @@ static bool start_x11_recording(ScreenRecApp *app, SrCaptureConfig *cfg) {
         }
     }
 
+    if (cfg->system_audio) {
+        start_audio_keepalive(app, cfg->sink_monitor);
+    }
+
     char **ff_argv = sr_build_x11_ffmpeg_argv(cfg);
     GError *err = NULL;
     gint stdin_fd = -1;
@@ -1149,6 +1395,7 @@ static bool start_x11_recording(ScreenRecApp *app, SrCaptureConfig *cfg) {
     if (!ok) {
         close_fd_safe(&stdin_fd);
         close_fd_safe(&stderr_fd);
+        stop_audio_keepalive(app);
         char msg[320];
         snprintf(msg, sizeof(msg), "Failed to launch FFmpeg: %s", err ? err->message : "error");
         gtk_label_set_text(GTK_LABEL(app->status_label), msg);
@@ -1159,6 +1406,7 @@ static bool start_x11_recording(ScreenRecApp *app, SrCaptureConfig *cfg) {
     app->ffmpeg_stdin_fd = stdin_fd;
     app->ff_stderr_fd    = stderr_fd;
     app->ff_watch_id     = g_child_watch_add(app->ffmpeg_pid, on_ffmpeg_child_exited, app);
+    attach_stderr_watch(app, app->ff_stderr_fd, &app->ff_stderr_watch_id);
     return true;
 }
 
@@ -1174,6 +1422,9 @@ static void start_or_stop_recording(ScreenRecApp *app) {
         app->state = APP_STATE_FINALIZING;
         update_ui_state(app);
         gtk_label_set_text(GTK_LABEL(app->status_label), "Finalizing H.264/AAC MP4 container...");
+
+        cancel_finalize_watchdog(app);
+        app->finalize_watchdog_id = g_timeout_add(800, on_finalize_watchdog_tick, app);
 
         if (app->gst_pid > 0) {
             /* -e (--eos-on-shutdown) causes gst-launch-1.0 to emit EOS and close pipe:0 cleanly */
@@ -1200,6 +1451,8 @@ static void start_or_stop_recording(ScreenRecApp *app) {
     }
 
     app->last_capture_error[0] = '\0';
+    remove_source_safe(&app->ff_stderr_watch_id);
+    remove_source_safe(&app->gst_stderr_watch_id);
     close_fd_safe(&app->ff_stderr_fd);
     close_fd_safe(&app->gst_stderr_fd);
 
@@ -1586,6 +1839,124 @@ static void on_shortcuts_dialog_clicked(GtkButton *b, gpointer user_data) {
     gtk_widget_destroy(dlg);
 }
 
+typedef enum {
+    WIN_ICON_MINIMIZE = 0,
+    WIN_ICON_RESTORE  = 1,
+    WIN_ICON_MAXIMIZE = 2,
+    WIN_ICON_CLOSE    = 3
+} WinCtrlIcon;
+
+static gboolean draw_win_ctrl_icon(GtkWidget *area, cairo_t *cr, gpointer user_data) {
+    (void)area;
+    WinCtrlIcon icon = (WinCtrlIcon)(intptr_t)user_data;
+
+    GtkWidget *parent = gtk_widget_get_parent(area);
+    bool hover = parent && (gtk_widget_get_state_flags(parent) & GTK_STATE_FLAG_PRELIGHT);
+
+    if (icon == WIN_ICON_CLOSE && hover) {
+        cairo_set_source_rgb(cr, 1.0, 1.0, 1.0);
+    } else {
+        cairo_set_source_rgb(cr, 0.12, 0.16, 0.23);
+    }
+
+    cairo_set_line_width(cr, 1.6);
+    cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
+    cairo_set_line_join(cr, CAIRO_LINE_JOIN_MITER);
+
+    switch (icon) {
+        case WIN_ICON_MINIMIZE:
+            cairo_move_to(cr, 3.0, 9.5);
+            cairo_line_to(cr, 11.0, 9.5);
+            cairo_stroke(cr);
+            break;
+        case WIN_ICON_RESTORE:
+            cairo_rectangle(cr, 5.5, 2.5, 6.0, 6.0);
+            cairo_stroke(cr);
+            cairo_rectangle(cr, 2.5, 5.5, 6.0, 6.0);
+            cairo_stroke(cr);
+            break;
+        case WIN_ICON_MAXIMIZE:
+            cairo_rectangle(cr, 2.5, 2.5, 9.0, 9.0);
+            cairo_stroke(cr);
+            cairo_move_to(cr, 2.5, 4.5);
+            cairo_line_to(cr, 11.5, 4.5);
+            cairo_stroke(cr);
+            break;
+        case WIN_ICON_CLOSE:
+            cairo_move_to(cr, 3.5, 3.5);
+            cairo_line_to(cr, 10.5, 10.5);
+            cairo_move_to(cr, 10.5, 3.5);
+            cairo_line_to(cr, 3.5, 10.5);
+            cairo_stroke(cr);
+            break;
+    }
+    return TRUE;
+}
+
+static GtkWidget *make_win_ctrl_button(WinCtrlIcon icon, const char *tooltip) {
+    GtkWidget *btn = gtk_button_new();
+    gtk_widget_set_size_request(btn, 28, 28);
+    gtk_widget_set_can_focus(btn, FALSE);
+    gtk_widget_set_tooltip_text(btn, tooltip);
+    gtk_style_context_add_class(gtk_widget_get_style_context(btn), "sr-win-btn");
+    if (icon == WIN_ICON_CLOSE) {
+        gtk_style_context_add_class(gtk_widget_get_style_context(btn), "sr-win-close-btn");
+    }
+
+    GtkWidget *da = gtk_drawing_area_new();
+    gtk_widget_set_size_request(da, 14, 14);
+    gtk_widget_set_halign(da, GTK_ALIGN_CENTER);
+    gtk_widget_set_valign(da, GTK_ALIGN_CENTER);
+    g_signal_connect(da, "draw", G_CALLBACK(draw_win_ctrl_icon), (gpointer)(intptr_t)icon);
+    gtk_container_add(GTK_CONTAINER(btn), da);
+    return btn;
+}
+
+static void on_win_minimize_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    gtk_window_iconify(GTK_WINDOW(app->window));
+}
+
+static void on_win_restore_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    gtk_window_unmaximize(GTK_WINDOW(app->window));
+    gtk_window_resize(GTK_WINDOW(app->window), 660, 560);
+}
+
+static void on_win_maximize_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    gtk_window_maximize(GTK_WINDOW(app->window));
+}
+
+static void on_win_close_clicked(GtkButton *b, gpointer user_data) {
+    (void)b;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    gtk_window_close(GTK_WINDOW(app->window));
+}
+
+static gboolean on_window_state_event(GtkWidget *w, GdkEventWindowState *ev, gpointer user_data) {
+    (void)w;
+    ScreenRecApp *app = (ScreenRecApp *)user_data;
+    bool maximized = (ev->new_window_state & GDK_WINDOW_STATE_MAXIMIZED) != 0;
+    app->is_maximized = maximized;
+
+    if (app->btn_win_maximize && app->btn_win_restore) {
+        GtkStyleContext *max_ctx = gtk_widget_get_style_context(app->btn_win_maximize);
+        GtkStyleContext *res_ctx = gtk_widget_get_style_context(app->btn_win_restore);
+        if (maximized) {
+            gtk_style_context_add_class(max_ctx, "sr-win-btn-active");
+            gtk_style_context_remove_class(res_ctx, "sr-win-btn-active");
+        } else {
+            gtk_style_context_remove_class(max_ctx, "sr-win-btn-active");
+            gtk_style_context_add_class(res_ctx, "sr-win-btn-active");
+        }
+    }
+    return FALSE;
+}
+
 static void build_gtk_ui(ScreenRecApp *app) {
     GtkCssProvider *css = gtk_css_provider_new();
     gtk_css_provider_load_from_data(css, APP_CSS, -1, NULL);
@@ -1604,8 +1975,7 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_window_set_icon_name(GTK_WINDOW(app->window), "screenrec");
 
     app->header_bar = gtk_header_bar_new();
-    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(app->header_bar), TRUE);
-    gtk_header_bar_set_decoration_layout(GTK_HEADER_BAR(app->header_bar), ":minimize,maximize,close");
+    gtk_header_bar_set_show_close_button(GTK_HEADER_BAR(app->header_bar), FALSE);
     gtk_header_bar_set_title(GTK_HEADER_BAR(app->header_bar), "ScreenRec");
 
     char subtitle[160];
@@ -1627,11 +1997,30 @@ static void build_gtk_ui(ScreenRecApp *app) {
     gtk_style_context_add_class(gtk_widget_get_style_context(lbl_ver), "sr-kbd");
     gtk_header_bar_pack_start(GTK_HEADER_BAR(app->header_bar), lbl_ver);
 
+    GtkWidget *win_ctrl_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    app->btn_win_minimize = make_win_ctrl_button(WIN_ICON_MINIMIZE, "Minimize");
+    app->btn_win_restore  = make_win_ctrl_button(WIN_ICON_RESTORE, "Restore");
+    app->btn_win_maximize = make_win_ctrl_button(WIN_ICON_MAXIMIZE, "Maximize");
+    app->btn_win_close    = make_win_ctrl_button(WIN_ICON_CLOSE, "Close");
+    gtk_style_context_add_class(gtk_widget_get_style_context(app->btn_win_restore), "sr-win-btn-active");
+
+    g_signal_connect(app->btn_win_minimize, "clicked", G_CALLBACK(on_win_minimize_clicked), app);
+    g_signal_connect(app->btn_win_restore, "clicked", G_CALLBACK(on_win_restore_clicked), app);
+    g_signal_connect(app->btn_win_maximize, "clicked", G_CALLBACK(on_win_maximize_clicked), app);
+    g_signal_connect(app->btn_win_close, "clicked", G_CALLBACK(on_win_close_clicked), app);
+
+    gtk_box_pack_start(GTK_BOX(win_ctrl_box), app->btn_win_minimize, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(win_ctrl_box), app->btn_win_restore, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(win_ctrl_box), app->btn_win_maximize, FALSE, FALSE, 0);
+    gtk_box_pack_start(GTK_BOX(win_ctrl_box), app->btn_win_close, FALSE, FALSE, 0);
+    gtk_header_bar_pack_end(GTK_HEADER_BAR(app->header_bar), win_ctrl_box);
+
     GtkWidget *btn_shortcuts = gtk_button_new_with_label("Shortcuts");
     g_signal_connect(btn_shortcuts, "clicked", G_CALLBACK(on_shortcuts_dialog_clicked), app);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(app->header_bar), btn_shortcuts);
 
     gtk_window_set_titlebar(GTK_WINDOW(app->window), app->header_bar);
+    g_signal_connect(app->window, "window-state-event", G_CALLBACK(on_window_state_event), app);
 
     GtkWidget *root_box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
     gtk_widget_set_margin_start(root_box, 16);
@@ -1952,29 +2341,49 @@ static int run_gui_self_test(ScreenRecApp *app, const char *screenshot_path) {
         g_usleep(10000);
     }
 
-    /* 1. Verify window controls (Minimize, Maximize/Restore, Close) & resizable window */
-    const gchar *dec_layout = gtk_header_bar_get_decoration_layout(GTK_HEADER_BAR(app->header_bar));
-    if (!dec_layout || !strstr(dec_layout, "minimize") || !strstr(dec_layout, "maximize") || !strstr(dec_layout, "close")) {
-        fprintf(stderr, "[SelfTest] HeaderBar missing minimize/maximize/close layout: %s\n", dec_layout ? dec_layout : "(null)");
-        return 1;
-    }
-    if (!gtk_header_bar_get_show_close_button(GTK_HEADER_BAR(app->header_bar))) {
-        fprintf(stderr, "[SelfTest] HeaderBar show-close-button is FALSE\n");
-        return 1;
+    /* 1. Verify explicit window controls (Minimize, Restore, Maximize, Close) & resizable window */
+    GtkWidget *win_btns[4] = {
+        app->btn_win_minimize,
+        app->btn_win_restore,
+        app->btn_win_maximize,
+        app->btn_win_close,
+    };
+    const char *win_btn_names[4] = { "Minimize", "Restore", "Maximize", "Close" };
+    for (int i = 0; i < 4; i++) {
+        if (!win_btns[i] || !gtk_widget_get_visible(win_btns[i]) || !gtk_widget_get_mapped(win_btns[i])) {
+            fprintf(stderr, "[SelfTest] Window button '%s' missing or not mapped\n", win_btn_names[i]);
+            return 1;
+        }
+        GtkAllocation alloc;
+        gtk_widget_get_allocation(win_btns[i], &alloc);
+        if (alloc.width < 24 || alloc.height < 24) {
+            fprintf(
+                stderr,
+                "[SelfTest] Window button '%s' allocation too small (%dx%d)\n",
+                win_btn_names[i],
+                alloc.width,
+                alloc.height
+            );
+            return 1;
+        }
     }
     if (!gtk_window_get_resizable(GTK_WINDOW(app->window))) {
         fprintf(stderr, "[SelfTest] Main window is not resizable\n");
         return 1;
     }
 
-    /* Exercise maximize / unmaximize (restore) / iconify / deiconify */
-    gtk_window_maximize(GTK_WINDOW(app->window));
+    /* Exercise explicit Maximize, Restore, and Minimize buttons */
+    gtk_button_clicked(GTK_BUTTON(app->btn_win_maximize));
     for (int i = 0; i < 10; i++) {
         while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
         g_usleep(5000);
     }
-    gtk_window_unmaximize(GTK_WINDOW(app->window));
-    gtk_window_iconify(GTK_WINDOW(app->window));
+    gtk_button_clicked(GTK_BUTTON(app->btn_win_restore));
+    for (int i = 0; i < 10; i++) {
+        while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
+        g_usleep(5000);
+    }
+    gtk_button_clicked(GTK_BUTTON(app->btn_win_minimize));
     for (int i = 0; i < 5; i++) {
         while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
         g_usleep(5000);
@@ -1983,6 +2392,45 @@ static int run_gui_self_test(ScreenRecApp *app, const char *screenshot_path) {
     for (int i = 0; i < 20; i++) {
         while (gtk_events_pending()) gtk_main_iteration_do(FALSE);
         g_usleep(8000);
+    }
+
+    /* 1b. Exercise finalize watchdog circuit breaker against a stuck child process */
+    {
+        char *sleep_argv[] = { "sleep", "30", NULL };
+        GPid stuck_pid = 0;
+        if (!g_spawn_async(
+                NULL,
+                sleep_argv,
+                NULL,
+                G_SPAWN_SEARCH_PATH | G_SPAWN_DO_NOT_REAP_CHILD,
+                NULL,
+                NULL,
+                &stuck_pid,
+                NULL
+            )) {
+            fprintf(stderr, "[SelfTest] Failed to spawn dummy sleep process for watchdog test\n");
+            return 1;
+        }
+        app->ffmpeg_pid     = stuck_pid;
+        app->state          = APP_STATE_FINALIZING;
+        app->finalize_ticks = 0;
+        app->temp_mp4_path[0] = '\0';
+
+        for (int t = 0; t < 5; t++) {
+            gboolean cont = on_finalize_watchdog_tick(app);
+            if (t < 4 && !cont) {
+                fprintf(stderr, "[SelfTest] Finalize watchdog stopped prematurely at tick %d\n", t + 1);
+                return 1;
+            }
+            if (t == 4 && cont) {
+                fprintf(stderr, "[SelfTest] Finalize watchdog failed to return G_SOURCE_REMOVE at tick 5\n");
+                return 1;
+            }
+        }
+        if (app->state != APP_STATE_IDLE || app->ffmpeg_pid != 0) {
+            fprintf(stderr, "[SelfTest] Finalize watchdog did not reset app state or reap stuck process\n");
+            return 1;
+        }
     }
 
     /* 2. Exercise all 4 capture targets and toggle controls programmatically */
@@ -2247,8 +2695,12 @@ int main(int argc, char **argv) {
 
     gtk_main();
 
+    cancel_finalize_watchdog(&app);
+    remove_source_safe(&app.ff_stderr_watch_id);
+    remove_source_safe(&app.gst_stderr_watch_id);
     if (app.ffmpeg_pid > 0) kill(app.ffmpeg_pid, SIGTERM);
     if (app.gst_pid > 0) kill(app.gst_pid, SIGTERM);
+    stop_audio_keepalive(&app);
     sr_wayland_portal_close_screencast(&app.active_portal);
     close_fd_safe(&app.ff_stderr_fd);
     close_fd_safe(&app.gst_stderr_fd);

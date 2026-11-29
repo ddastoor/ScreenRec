@@ -198,11 +198,24 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         convertUrl = `/api/convert-mp4?${params.toString()}`;
       }
 
-      const response = await fetch(convertUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: rawArrayBuffer,
-      });
+      const abortController = new AbortController();
+      const timeoutId = window.setTimeout(() => abortController.abort(), 60000);
+      let response: Response;
+      try {
+        response = await fetch(convertUrl, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: rawArrayBuffer,
+          signal: abortController.signal,
+        });
+      } catch (fetchErr) {
+        if (fetchErr instanceof DOMException && fetchErr.name === 'AbortError') {
+          throw new Error('MP4 conversion timed out after 60 seconds.');
+        }
+        throw fetchErr;
+      } finally {
+        window.clearTimeout(timeoutId);
+      }
 
       if (!response.ok) {
         const errPayload = await response.json().catch(() => ({}));

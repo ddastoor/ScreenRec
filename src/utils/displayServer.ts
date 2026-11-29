@@ -250,6 +250,7 @@ export function buildLinuxCapturePipelineSummary(opts: LinuxCaptureCommandOption
       cropFilter,
       '-c:v libx264 -preset veryfast -pix_fmt yuv420p',
       audioCodecArgs,
+      opts.systemAudio || opts.micAudio ? '-shortest' : '',
       '-movflags +faststart',
       opts.outputFile,
     ]

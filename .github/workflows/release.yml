@@ -121,9 +121,10 @@ jobs:
 
             **Highlights:**
             - Natively compiled **C11 + GTK3 ELF binary** (`/usr/bin/screenrec`) — no Electron or localhost browser wrapper
+            - Fixed Wayland **"Encoding MP4..."** hang on stop (`-shortest` + `amix duration=first`, steady `videorate` EOS flush, silent PipeWire sink keepalive, non-blocking `stderr` reader, and 4s finalize watchdog)
+            - Added explicit **Minimize**, **Restore**, **Maximize**, and **Close** window header bar controls
             - Automatic **Wayland** (`xdg-desktop-portal` + PipeWire via GStreamer `I420`/`matroskamux`) and **X11** (`x11grab`) detection on GUI startup
             - Record **Entire Screen**, **Application Window**, **Browser Tab / Window**, or **Mouse-Selected Rectangular Area (`Select Area`)**
-            - Restored native **Minimize**, **Maximize / Restore**, and **Close** window header bar controls
             - **System Audio** capture + optional **Microphone** voiceover mixing
             - **Mouse Cursor** include/exclude toggle & global power-user shortcuts (`F9` / `F10`)
             - Direct **MP4** (`H.264` + `AAC`) export via native GTK Save dialog

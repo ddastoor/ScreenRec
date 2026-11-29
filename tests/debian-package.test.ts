@@ -605,6 +605,108 @@ test('Wayland GStreamer I420 -> matroskamux -> FFmpeg MP4 pipe succeeds for full
     assert.match(cropInspect, /Video: h264/);
     assert.match(cropInspect, /yuv420p/);
     assert.match(cropInspect, /\b320x240\b/);
+
+    // 4. Wayland pipe + infinite live audio inputs (amix duration=first + -shortest) must exit promptly on video EOF!
+    const liveAudioMp4 = path.join(tmpDir, 'wayland-live-audio.mp4');
+    await new Promise<void>((resolve, reject) => {
+      const gst = spawn(
+        'gst-launch-1.0',
+        [
+          '-q',
+          '-e',
+          'videotestsrc',
+          'num-buffers=15',
+          '!',
+          'videorate',
+          '!',
+          'video/x-raw,width=320,height=240,framerate=30/1',
+          '!',
+          'videoconvert',
+          '!',
+          'video/x-raw,format=I420',
+          '!',
+          'queue',
+          '!',
+          'matroskamux',
+          'streamable=true',
+          '!',
+          'fdsink',
+          'fd=1',
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      );
+
+      const ff = spawn(
+        'ffmpeg',
+        [
+          '-y',
+          '-nostats',
+          '-loglevel',
+          'error',
+          '-f',
+          'matroska',
+          '-i',
+          'pipe:0',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=440',
+          '-f',
+          'lavfi',
+          '-i',
+          'sine=frequency=880',
+          '-vf',
+          'scale=trunc(iw/2)*2:trunc(ih/2)*2',
+          '-c:v',
+          'libx264',
+          '-preset',
+          'veryfast',
+          '-pix_fmt',
+          'yuv420p',
+          '-filter_complex',
+          '[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=2[aout]',
+          '-map',
+          '0:v',
+          '-map',
+          '[aout]',
+          '-c:a',
+          'aac',
+          '-b:a',
+          '128k',
+          '-shortest',
+          '-movflags',
+          '+faststart',
+          liveAudioMp4,
+        ],
+        { stdio: ['pipe', 'ignore', 'pipe'] }
+      );
+
+      gst.stdout.pipe(ff.stdin);
+      let ffErr = '';
+      ff.stderr.on('data', (c: Buffer) => {
+        ffErr += c.toString('utf-8');
+      });
+
+      const timer = setTimeout(() => {
+        gst.kill('SIGKILL');
+        ff.kill('SIGKILL');
+        reject(new Error('FFmpeg hung on Wayland pipe:0 + infinite live audio despite -shortest!'));
+      }, 6000);
+
+      ff.on('close', (code) => {
+        clearTimeout(timer);
+        if (code !== 0) {
+          reject(new Error(`FFmpeg live-audio pipe exited ${code}: ${ffErr}`));
+        } else {
+          resolve();
+        }
+      });
+    });
+
+    const liveAudioInspect = inspectMp4Stream(liveAudioMp4);
+    assert.match(liveAudioInspect, /Video: h264/);
+    assert.match(liveAudioInspect, /Audio: aac/);
+    assert.match(liveAudioInspect, /\b320x240\b/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

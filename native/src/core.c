@@ -678,7 +678,7 @@ static void argv_push(ArgvBuilder *b, const char *arg) {
     b->items[b->count]   = NULL;
 }
 
-static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg, bool apply_crop) {
+static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg, bool is_wayland) {
     const char *sink = (cfg->sink_monitor && cfg->sink_monitor[0]) ? cfg->sink_monitor : "default";
     const char *mic  = (cfg->mic_source && cfg->mic_source[0]) ? cfg->mic_source : "default";
 
@@ -699,7 +699,7 @@ static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg
         argv_push(b, mic);
     }
 
-    if (apply_crop && cfg->source == SR_SOURCE_REGION && cfg->capture_width > 0 && cfg->capture_height > 0) {
+    if (is_wayland && cfg->source == SR_SOURCE_REGION && cfg->capture_width > 0 && cfg->capture_height > 0) {
         int cw = (cfg->capture_width / 2) * 2;
         int ch = (cfg->capture_height / 2) * 2;
         int cx = cfg->capture_x >= 0 ? cfg->capture_x : 0;
@@ -725,7 +725,7 @@ static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg
 
     if (cfg->system_audio && cfg->mic_audio) {
         argv_push(b, "-filter_complex");
-        argv_push(b, "[1:a][2:a]amix=inputs=2:duration=longest:dropout_transition=2[aout]");
+        argv_push(b, "[1:a][2:a]amix=inputs=2:duration=first:dropout_transition=2[aout]");
         argv_push(b, "-map");
         argv_push(b, "0:v");
         argv_push(b, "-map");
@@ -741,6 +741,10 @@ static void append_audio_and_mp4_args(ArgvBuilder *b, const SrCaptureConfig *cfg
         argv_push(b, "128k");
     } else {
         argv_push(b, "-an");
+    }
+
+    if (is_wayland && (cfg->system_audio || cfg->mic_audio)) {
+        argv_push(b, "-shortest");
     }
 
     argv_push(b, "-movflags");
@@ -768,6 +772,9 @@ char **sr_build_x11_ffmpeg_argv(const SrCaptureConfig *cfg) {
 
     argv_push(&b, "ffmpeg");
     argv_push(&b, "-y");
+    argv_push(&b, "-nostats");
+    argv_push(&b, "-loglevel");
+    argv_push(&b, "error");
     argv_push(&b, "-f");
     argv_push(&b, "x11grab");
     argv_push(&b, "-framerate");
@@ -791,6 +798,9 @@ char **sr_build_wayland_ffmpeg_argv(const SrCaptureConfig *cfg) {
 
     argv_push(&b, "ffmpeg");
     argv_push(&b, "-y");
+    argv_push(&b, "-nostats");
+    argv_push(&b, "-loglevel");
+    argv_push(&b, "error");
     argv_push(&b, "-thread_queue_size");
     argv_push(&b, "512");
     argv_push(&b, "-f");
@@ -994,6 +1004,16 @@ bool sr_check_wayland_gstreamer_ready(char *err_buf, size_t err_sz) {
                 err_buf,
                 err_sz,
                 "Missing GStreamer PipeWire source 'pipewiresrc' (install gstreamer1.0-pipewire)."
+            );
+        }
+        return false;
+    }
+    if (system("gst-inspect-1.0 videorate >/dev/null 2>&1") != 0) {
+        if (err_buf && err_sz > 0) {
+            snprintf(
+                err_buf,
+                err_sz,
+                "Missing GStreamer 'videorate' plugin (install gstreamer1.0-plugins-base)."
             );
         }
         return false;
