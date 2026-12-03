@@ -16,6 +16,7 @@ import {
   getRecorderWorkflowGuidance,
   scaleRegionToSource,
 } from '../src/utils/recorderConfig';
+import { formatPreparedStreamLabel } from '../src/hooks/useDisplaySourceSession';
 import { createApiApp } from '../src/server/createApp';
 import { probeLinuxEnvironment } from '../src/server/systemProbe';
 import type { RecordedClip, SystemInfo } from '../src/types';
@@ -161,6 +162,10 @@ test('Idle studio uses progressive disclosure, 3-step stepper, Instant 0s defaul
     'view-all-clips-btn',
     'new-recording-btn',
     'mp4-preview-video',
+    'source-ready-banner',
+    'change-source-btn',
+    'minimized-studio-notice',
+    'recording-tray-bar',
   ]) {
     assert.equal(
       html.includes(hiddenWhenIdle),
@@ -172,6 +177,7 @@ test('Idle studio uses progressive disclosure, 3-step stepper, Instant 0s defaul
   // App initial render hides off-tab banners
   const appHtml = withMockBrowserWindow(() => renderToStaticMarkup(React.createElement(App)));
   assert.equal(appHtml.includes('data-testid="global-recording-banner"'), false);
+  assert.equal(appHtml.includes('data-testid="global-banner-restore-btn"'), false);
   assert.equal(appHtml.includes('data-testid="clip-ready-banner"'), false);
 });
 
@@ -390,4 +396,61 @@ test('End-to-end 1-click area presets (Center 75% and Full Frame) produce exact 
     await new Promise<void>((resolve) => server.close(() => resolve()));
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('Upfront getDisplayMedia source session formatting, reuse contract, track cleanup, and minimized tray workflow', () => {
+  assert.equal(
+    formatPreparedStreamLabel('monitor', 'screen:0:0', 1920, 1080),
+    'screen:0:0 (1920×1080)'
+  );
+  assert.equal(
+    formatPreparedStreamLabel('window', 'Terminal', 1024, 768),
+    'Terminal (1024×768)'
+  );
+  assert.equal(formatPreparedStreamLabel('browser', '', 1280, 720), 'Browser Tab (1280×720)');
+  assert.equal(formatPreparedStreamLabel('region', ''), 'Select Area');
+
+  const readyGuidance = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'window',
+    hasRegion: false,
+    sourceReady: true,
+    preparedLabel: 'Terminal (1024×768)',
+    recordCombo: 'F9',
+  });
+  assert.match(readyGuidance.headline, /Terminal \(1024×768\)/);
+  assert.match(readyGuidance.nextActionHint, /no second prompt/i);
+
+  const sessionSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/hooks/useDisplaySourceSession.ts'),
+    'utf-8'
+  );
+  assert.match(sessionSrc, /getDisplayMedia/);
+  assert.match(sessionSrc, /consumePreparedStream/);
+  assert.match(sessionSrc, /stopStreamTracks/);
+  assert.match(sessionSrc, /track\.stop\(\)/);
+
+  const pipSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/hooks/useRecordingTrayPip.ts'),
+    'utf-8'
+  );
+  assert.match(pipSrc, /documentPictureInPicture/);
+  assert.match(pipSrc, /openPipTray/);
+  assert.match(pipSrc, /closePipTray/);
+
+  const studioSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/RecorderStudio.tsx'),
+    'utf-8'
+  );
+  assert.match(studioSrc, /handleSelectSourceAndPrompt/);
+  assert.match(studioSrc, /consumePreparedStream\(sourceType\)/);
+  assert.match(studioSrc, /setIsMinimizedForRecording\(true\)/);
+  assert.match(studioSrc, /data-testid="recording-tray-bar"/);
+  assert.match(studioSrc, /data-testid="tray-stop-btn"/);
+  assert.match(studioSrc, /data-testid="tray-pause-btn"/);
+  assert.match(studioSrc, /data-testid="tray-restore-btn"/);
+  assert.match(studioSrc, /data-testid="tray-target-label"/);
+
+  const appSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/App.tsx'), 'utf-8');
+  assert.match(appSrc, /data-testid="global-banner-restore-btn"/);
 });

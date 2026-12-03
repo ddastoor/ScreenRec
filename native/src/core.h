@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #ifndef SCREENREC_VERSION
-#define SCREENREC_VERSION "2.3.1"
+#define SCREENREC_VERSION "2.4.0"
 #endif
 
 typedef enum {
@@ -141,9 +141,37 @@ bool sr_shortcuts_validate_no_duplicates(const SrShortcutConfig *cfg);
 bool sr_shortcuts_load(const char *path, SrShortcutConfig *cfg);
 bool sr_shortcuts_save(const char *path, const SrShortcutConfig *cfg);
 
+typedef struct {
+    int  index;
+    int  x;
+    int  y;
+    int  width;
+    int  height;
+    char name[96];
+} SrMonitorEntry;
+
 /* Rectangular area normalization, parsing, and Wayland GStreamer preflight */
 SrRegionRect sr_normalize_region_rect(int x1, int y1, int x2, int y2, int max_w, int max_h);
 bool sr_parse_region_string(const char *spec, int max_w, int max_h, SrRegionRect *out_rect);
 bool sr_check_wayland_gstreamer_ready(char *err_buf, size_t err_sz);
+
+/* Upfront source parsing and status / tray tooltip formatting */
+bool sr_parse_xwininfo_output(const char *raw_output, SrWindowEntry *out_win);
+void sr_format_source_ready_summary(
+    SrDisplayProtocol protocol,
+    SrCaptureSource   source,
+    bool              ready,
+    const char       *detail,
+    char             *buf,
+    size_t            buf_size
+);
+void sr_format_tray_tooltip(
+    bool              is_recording,
+    bool              is_paused,
+    SrCaptureSource   source,
+    int               elapsed_seconds,
+    char             *buf,
+    size_t            buf_size
+);
 
 #endif /* SCREENREC_CORE_H */

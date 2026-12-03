@@ -266,8 +266,11 @@ export function getRecorderWorkflowGuidance(params: {
   region?: RegionRect | null;
   countdownRemaining?: number;
   recordCombo?: string;
+  sourceReady?: boolean;
+  preparedLabel?: string | null;
 }): RecorderWorkflowGuidance {
   const combo = params.recordCombo?.trim() || 'F9';
+  const preparedName = params.preparedLabel?.trim() || '';
 
   switch (params.state) {
     case 'requesting':
@@ -322,7 +325,9 @@ export function getRecorderWorkflowGuidance(params: {
             step: 1,
             stepLabel: 'Target & Audio',
             headline: 'Select a recording area',
-            nextActionHint: 'Drag a rectangle on the preview stage or click Center 75% before starting.',
+            nextActionHint: params.sourceReady
+              ? 'Live preview ready — drag a rectangle on the preview stage or click Center 75% before starting.'
+              : 'Drag a rectangle on the preview stage or click Center 75% before starting.',
           };
         }
         const dims = params.region ? ` (${params.region.width}×${params.region.height})` : '';
@@ -330,7 +335,17 @@ export function getRecorderWorkflowGuidance(params: {
           step: 1,
           stepLabel: 'Target & Audio',
           headline: `Area ready${dims}`,
-          nextActionHint: `Click Start Recording (${combo}) to capture the selected area.`,
+          nextActionHint: params.sourceReady
+            ? `Source ready${preparedName ? ` (${preparedName})` : ''} — click Start Recording (${combo}) to begin immediately with no second prompt.`
+            : `Click Start Recording (${combo}) to capture the selected area.`,
+        };
+      }
+      if (params.sourceReady) {
+        return {
+          step: 1,
+          stepLabel: 'Target & Audio',
+          headline: preparedName ? `Source ready: ${preparedName}` : 'Capture source ready',
+          nextActionHint: `Click Start Recording (${combo}) to begin immediately with no second prompt.`,
         };
       }
       if (params.sourceType === 'window') {

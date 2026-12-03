@@ -121,7 +121,10 @@ void sr_wayland_portal_close_screencast(SrWaylandPortalStream *stream) {
         if (err) g_error_free(err);
         stream->session_handle[0] = '\0';
     }
-    stream->node_id = 0;
+    stream->node_id            = 0;
+    stream->stream_width       = 0;
+    stream->stream_height      = 0;
+    stream->stream_source_type = 0;
 }
 
 bool sr_wayland_portal_open_screencast(
@@ -383,6 +386,9 @@ bool sr_wayland_portal_open_screencast(
     }
 
     uint32_t node_id = 0;
+    int stream_w = 0;
+    int stream_h = 0;
+    uint32_t stream_src_type = 0;
     bool got_node = false;
     GVariant *streams_var = g_variant_lookup_value(w3.results, "streams", G_VARIANT_TYPE("a(ua{sv})"));
     if (streams_var) {
@@ -391,7 +397,20 @@ bool sr_wayland_portal_open_screencast(
         GVariant *props = NULL;
         if (g_variant_iter_next(&iter, "(u@a{sv})", &node_id, &props)) {
             got_node = true;
-            if (props) g_variant_unref(props);
+            if (props) {
+                gint32 w = 0, h = 0;
+                if (g_variant_lookup(props, "size", "(ii)", &w, &h)) {
+                    if (w > 0 && h > 0) {
+                        stream_w = (int)w;
+                        stream_h = (int)h;
+                    }
+                }
+                guint32 stype = 0;
+                if (g_variant_lookup(props, "source_type", "u", &stype)) {
+                    stream_src_type = (uint32_t)stype;
+                }
+                g_variant_unref(props);
+            }
         }
         g_variant_unref(streams_var);
     }
@@ -464,8 +483,11 @@ bool sr_wayland_portal_open_screencast(
     }
     g_object_unref(conn);
 
-    out_stream->pipewire_fd = pw_fd;
-    out_stream->node_id     = node_id;
+    out_stream->pipewire_fd        = pw_fd;
+    out_stream->node_id            = node_id;
+    out_stream->stream_width       = stream_w;
+    out_stream->stream_height      = stream_h;
+    out_stream->stream_source_type = stream_src_type;
     snprintf(out_stream->session_handle, sizeof(out_stream->session_handle), "%s", session_handle);
     return true;
 }

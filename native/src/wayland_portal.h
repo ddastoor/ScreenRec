@@ -10,6 +10,9 @@ typedef struct {
     uint32_t node_id;
     char     session_handle[256];
     char     error_message[256];
+    int      stream_width;
+    int      stream_height;
+    uint32_t stream_source_type;
 } SrWaylandPortalStream;
 
 /*

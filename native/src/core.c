@@ -1078,3 +1078,139 @@ bool sr_check_wayland_gstreamer_ready(char *err_buf, size_t err_sz) {
     }
     return true;
 }
+
+static bool is_browser_title(const char *title) {
+    if (!title || !title[0]) return false;
+    return sr_ifind(title, "Mozilla Firefox") != NULL ||
+           sr_ifind(title, "Firefox") != NULL ||
+           sr_ifind(title, "Chromium") != NULL ||
+           sr_ifind(title, "Google Chrome") != NULL ||
+           sr_ifind(title, "Chrome") != NULL ||
+           sr_ifind(title, "Brave") != NULL ||
+           sr_ifind(title, "Microsoft Edge") != NULL;
+}
+
+bool sr_parse_xwininfo_output(const char *raw_output, SrWindowEntry *out_win) {
+    if (!raw_output || !raw_output[0] || !out_win) return false;
+    memset(out_win, 0, sizeof(*out_win));
+
+    int ax = 0;
+    int ay = 0;
+    int w = 0;
+    int h = 0;
+    bool has_w = false;
+    bool has_h = false;
+
+    const char *p = raw_output;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t len = nl ? (size_t)(nl - p) : strlen(p);
+        char line[512];
+        if (len >= sizeof(line)) len = sizeof(line) - 1;
+        memcpy(line, p, len);
+        line[len] = '\0';
+
+        if (strstr(line, "Window id:") != NULL) {
+            const char *id_pos = strstr(line, "Window id:");
+            if (id_pos) {
+                unsigned long wid = 0;
+                if (sscanf(id_pos, "Window id: %lx", &wid) == 1) {
+                    out_win->window_id = wid;
+                }
+                const char *q1 = strchr(id_pos, '"');
+                if (q1) {
+                    q1++;
+                    const char *q2 = strrchr(q1, '"');
+                    if (q2 && q2 > q1) {
+                        size_t tlen = (size_t)(q2 - q1);
+                        if (tlen >= sizeof(out_win->title)) tlen = sizeof(out_win->title) - 1;
+                        memcpy(out_win->title, q1, tlen);
+                        out_win->title[tlen] = '\0';
+                    }
+                }
+            }
+        } else {
+            int val = 0;
+            if (sscanf(line, " Absolute upper-left X: %d", &val) == 1) {
+                ax = val;
+            } else if (sscanf(line, " Absolute upper-left Y: %d", &val) == 1) {
+                ay = val;
+            } else if (sscanf(line, " Width: %d", &val) == 1) {
+                w = val;
+                has_w = true;
+            } else if (sscanf(line, " Height: %d", &val) == 1) {
+                h = val;
+                has_h = true;
+            }
+        }
+
+        if (!nl) break;
+        p = nl + 1;
+    }
+
+    if (!has_w || !has_h || w < 16 || h < 16) {
+        memset(out_win, 0, sizeof(*out_win));
+        return false;
+    }
+
+    out_win->x      = ax < 0 ? 0 : ax;
+    out_win->y      = ay < 0 ? 0 : ay;
+    out_win->width  = (w / 2) * 2;
+    out_win->height = (h / 2) * 2;
+    if (out_win->width < 16 || out_win->height < 16) {
+        memset(out_win, 0, sizeof(*out_win));
+        return false;
+    }
+    out_win->is_browser = is_browser_title(out_win->title);
+    return true;
+}
+
+void sr_format_source_ready_summary(
+    SrDisplayProtocol protocol,
+    SrCaptureSource   source,
+    bool              ready,
+    const char       *detail,
+    char             *buf,
+    size_t            buf_size
+) {
+    if (!buf || buf_size == 0) return;
+    const char *src_lbl = sr_capture_source_label(source);
+    bool has_detail = (detail && detail[0] != '\0');
+
+    if (ready) {
+        if (has_detail) {
+            snprintf(buf, buf_size, "Ready: %s — %s", src_lbl, detail);
+        } else {
+            snprintf(buf, buf_size, "Ready: %s", src_lbl);
+        }
+    } else if (has_detail) {
+        snprintf(buf, buf_size, "Not selected: %s (%s)", src_lbl, detail);
+    } else if (protocol == SR_PROTO_WAYLAND) {
+        snprintf(buf, buf_size, "Pending: %s — click target or Change Source to select", src_lbl);
+    } else {
+        snprintf(buf, buf_size, "Pending: %s — select target or click Change Source", src_lbl);
+    }
+}
+
+void sr_format_tray_tooltip(
+    bool              is_recording,
+    bool              is_paused,
+    SrCaptureSource   source,
+    int               elapsed_seconds,
+    char             *buf,
+    size_t            buf_size
+) {
+    if (!buf || buf_size == 0) return;
+    const char *src_lbl = sr_capture_source_label(source);
+    if (!is_recording) {
+        snprintf(buf, buf_size, "ScreenRec — Ready (%s)", src_lbl);
+        return;
+    }
+    char dur[32];
+    sr_format_duration(elapsed_seconds, dur, sizeof(dur));
+    if (is_paused) {
+        snprintf(buf, buf_size, "ScreenRec — Paused (%s · %s)", src_lbl, dur);
+    } else {
+        snprintf(buf, buf_size, "ScreenRec — Recording %s (%s)", src_lbl, dur);
+    }
+}

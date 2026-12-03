@@ -244,34 +244,44 @@ export function App() {
                 </span>
               </div>
 
-              {studioState === 'countdown' ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {studioState === 'countdown' ? (
+                  <button
+                    type="button"
+                    onClick={() => triggerShortcutAction('toggleRecord')}
+                    className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap"
+                  >
+                    Cancel Countdown ({recordCombo})
+                  </button>
+                ) : (
+                  studioState !== 'converting' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => triggerShortcutAction('togglePause')}
+                        className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        {studioState === 'paused' ? 'Resume' : 'Pause'} ({pauseCombo})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => triggerShortcutAction('toggleRecord')}
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+                      >
+                        Stop & Save MP4 ({recordCombo})
+                      </button>
+                    </>
+                  )
+                )}
                 <button
                   type="button"
-                  onClick={() => triggerShortcutAction('toggleRecord')}
-                  className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-amber-100 hover:bg-amber-200 rounded-lg transition-colors whitespace-nowrap"
+                  data-testid="global-banner-restore-btn"
+                  onClick={() => selectView('recorder')}
+                  className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
                 >
-                  Cancel Countdown ({recordCombo})
+                  Return to Recorder
                 </button>
-              ) : (
-                studioState !== 'converting' && (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => triggerShortcutAction('togglePause')}
-                      className="px-3 py-1.5 text-xs font-semibold text-slate-800 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors whitespace-nowrap"
-                    >
-                      {studioState === 'paused' ? 'Resume' : 'Pause'} ({pauseCombo})
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => triggerShortcutAction('toggleRecord')}
-                      className="px-3 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
-                    >
-                      Stop & Save MP4 ({recordCombo})
-                    </button>
-                  </div>
-                )
-              )}
+              </div>
             </div>
           )}
 

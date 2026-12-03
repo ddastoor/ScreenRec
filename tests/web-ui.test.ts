@@ -258,6 +258,15 @@ test('RecorderStudio source and built dist bundle include all region selection a
     'save-mp4-btn',
     'view-all-clips-btn',
     'new-recording-btn',
+    'source-ready-banner',
+    'prepared-source-label',
+    'change-source-btn',
+    'minimized-studio-notice',
+    'recording-tray-bar',
+    'tray-target-label',
+    'tray-pause-btn',
+    'tray-stop-btn',
+    'tray-restore-btn',
   ];
   for (const id of requiredSelectors) {
     assert.ok(studioSrc.includes(`data-testid="${id}"`) || studioSrc.includes(id), `Missing ${id} in RecorderStudio.tsx`);
@@ -278,6 +287,7 @@ test('RecorderStudio source and built dist bundle include all region selection a
     'app-version-badge',
     'footer-app-version',
     'global-recording-banner',
+    'global-banner-restore-btn',
     'clip-ready-banner',
     'recordings-new-btn',
     'recordings-save-active-btn',

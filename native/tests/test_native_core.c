@@ -743,6 +743,180 @@ static void test_shortcuts_and_formatting(void) {
     assert(sr_shortcuts_load("/tmp/nonexistent-screenrec-shortcuts.conf", &loaded) == false);
 }
 
+static void test_upfront_source_and_tray_helpers(void) {
+    /* 1. sr_parse_xwininfo_output */
+    const char *sample_xwin =
+        "\n"
+        "xwininfo: Window id: 0x3a00007 \"Mozilla Firefox\"\n"
+        "\n"
+        "  Absolute upper-left X:  120\n"
+        "  Absolute upper-left Y:  84\n"
+        "  Width: 1025\n"
+        "  Height: 769\n";
+    SrWindowEntry win;
+    assert(sr_parse_xwininfo_output(sample_xwin, &win) == true);
+    assert(win.window_id == 0x3a00007UL);
+    assert(strcmp(win.title, "Mozilla Firefox") == 0);
+    assert(win.x == 120);
+    assert(win.y == 84);
+    assert(win.width == 1024);
+    assert(win.height == 768);
+    assert(win.is_browser == true);
+
+    /* Negative origin clamps to 0; non-browser title sets is_browser=false */
+    const char *sample_neg =
+        "xwininfo: Window id: 0x120001 \"Terminal\"\n"
+        "  Absolute upper-left X:  -12\n"
+        "  Absolute upper-left Y:  -4\n"
+        "  Width: 640\n"
+        "  Height: 480\n";
+    assert(sr_parse_xwininfo_output(sample_neg, &win) == true);
+    assert(win.x == 0);
+    assert(win.y == 0);
+    assert(win.width == 640);
+    assert(win.height == 480);
+    assert(win.is_browser == false);
+
+    /* Too-small, missing dimensions, and NULL inputs must be rejected */
+    const char *sample_tiny =
+        "xwininfo: Window id: 0x100 \"Tiny\"\n"
+        "  Absolute upper-left X:  0\n"
+        "  Absolute upper-left Y:  0\n"
+        "  Width: 10\n"
+        "  Height: 10\n";
+    assert(sr_parse_xwininfo_output(sample_tiny, &win) == false);
+    assert(sr_parse_xwininfo_output("xwininfo: Window id: 0x100 \"NoDims\"\n", &win) == false);
+    assert(sr_parse_xwininfo_output("", &win) == false);
+    assert(sr_parse_xwininfo_output(NULL, &win) == false);
+    assert(sr_parse_xwininfo_output(sample_xwin, NULL) == false);
+
+    /* 2. sr_format_source_ready_summary */
+    char sum[256];
+    sr_format_source_ready_summary(SR_PROTO_WAYLAND, SR_SOURCE_SCREEN, true, "1920x1080", sum, sizeof(sum));
+    assert(strstr(sum, "Ready") != NULL);
+    assert(strstr(sum, "Entire Screen") != NULL);
+    assert(strstr(sum, "1920x1080") != NULL);
+
+    sr_format_source_ready_summary(SR_PROTO_X11, SR_SOURCE_WINDOW, true, NULL, sum, sizeof(sum));
+    assert(strstr(sum, "Ready") != NULL);
+    assert(strstr(sum, "App Window") != NULL);
+
+    sr_format_source_ready_summary(SR_PROTO_WAYLAND, SR_SOURCE_BROWSER, false, NULL, sum, sizeof(sum));
+    assert(strstr(sum, "Pending") != NULL);
+    assert(strstr(sum, "Browser Tab / Window") != NULL);
+
+    sr_format_source_ready_summary(SR_PROTO_X11, SR_SOURCE_REGION, false, "canceled", sum, sizeof(sum));
+    assert(strstr(sum, "Not selected") != NULL);
+    assert(strstr(sum, "canceled") != NULL);
+
+    sr_format_source_ready_summary(SR_PROTO_X11, SR_SOURCE_SCREEN, true, "ok", NULL, 10);
+    sr_format_source_ready_summary(SR_PROTO_X11, SR_SOURCE_SCREEN, true, "ok", sum, 0);
+
+    /* 3. sr_format_tray_tooltip */
+    char tip[256];
+    sr_format_tray_tooltip(false, false, SR_SOURCE_SCREEN, 0, tip, sizeof(tip));
+    assert(strstr(tip, "Ready") != NULL);
+    assert(strstr(tip, "Entire Screen") != NULL);
+
+    sr_format_tray_tooltip(true, false, SR_SOURCE_WINDOW, 65, tip, sizeof(tip));
+    assert(strstr(tip, "Recording") != NULL);
+    assert(strstr(tip, "App Window") != NULL);
+    assert(strstr(tip, "01:05") != NULL);
+
+    sr_format_tray_tooltip(true, true, SR_SOURCE_REGION, 125, tip, sizeof(tip));
+    assert(strstr(tip, "Paused") != NULL);
+    assert(strstr(tip, "Select Area") != NULL);
+    assert(strstr(tip, "02:05") != NULL);
+
+    sr_format_tray_tooltip(true, false, SR_SOURCE_SCREEN, 10, NULL, 10);
+    sr_format_tray_tooltip(true, false, SR_SOURCE_SCREEN, 10, tip, 0);
+
+    /* 4. Extended edge cases for sr_parse_xwininfo_output (browsers, boundaries, quotes, hex) */
+    const char *browser_variants[] = {
+        "xwininfo: Window id: 0XABCDEF \"Doc \\\"Draft\\\" - Chromium\"\n"
+        "  Absolute upper-left X:  10\n  Absolute upper-left Y:  20\n  Width: 17\n  Height: 17\n",
+        "xwininfo: Window id: 0x201 \"Google Chrome\"\n"
+        "  Absolute upper-left X:  0\n  Absolute upper-left Y:  0\n  Width: 800\n  Height: 600\n",
+        "xwininfo: Window id: 0x202 \"Brave\"\n"
+        "  Absolute upper-left X:  5\n  Absolute upper-left Y:  5\n  Width: 640\n  Height: 480\n",
+        "xwininfo: Window id: 0x203 \"Microsoft Edge\"\n"
+        "  Absolute upper-left X:  5\n  Absolute upper-left Y:  5\n  Width: 640\n  Height: 480\n",
+    };
+    for (size_t i = 0; i < sizeof(browser_variants) / sizeof(browser_variants[0]); i++) {
+        assert(sr_parse_xwininfo_output(browser_variants[i], &win) == true);
+        assert(win.is_browser == true);
+        assert(win.width % 2 == 0 && win.height % 2 == 0);
+    }
+    assert(sr_parse_xwininfo_output(browser_variants[0], &win) == true);
+    assert(win.window_id == 0xABCDEFUL);
+    assert(win.width == 16 && win.height == 16);
+    assert(strstr(win.title, "Chromium") != NULL);
+
+    /* Exact 16x16 boundary succeeds; 15x16, 16x15, and 1x1 fail */
+    assert(sr_parse_xwininfo_output(
+        "xwininfo: Window id: 0x300 \"VS Code\"\n"
+        "  Absolute upper-left X:  -50\n  Absolute upper-left Y:  -10\n  Width: 16\n  Height: 16\n",
+        &win
+    ) == true);
+    assert(win.x == 0 && win.y == 0 && win.width == 16 && win.height == 16 && win.is_browser == false);
+    assert(sr_parse_xwininfo_output(
+        "xwininfo: Window id: 0x301 \"BadW\"\n  Absolute upper-left X:  0\n  Absolute upper-left Y:  0\n  Width: 15\n  Height: 16\n",
+        &win
+    ) == false);
+    assert(sr_parse_xwininfo_output(
+        "xwininfo: Window id: 0x302 \"BadH\"\n  Absolute upper-left X:  0\n  Absolute upper-left Y:  0\n  Width: 16\n  Height: 15\n",
+        &win
+    ) == false);
+    assert(sr_parse_xwininfo_output(
+        "xwininfo: Window id: 0x303 \"Tiny\"\n  Absolute upper-left X:  0\n  Absolute upper-left Y:  0\n  Width: 1\n  Height: 1\n",
+        &win
+    ) == false);
+
+    /* 5. Extended edge cases for sr_format_source_ready_summary across protocols, empty detail & truncation */
+    SrDisplayProtocol protos[3] = { SR_PROTO_X11, SR_PROTO_WAYLAND, SR_PROTO_HEADLESS };
+    SrCaptureSource srcs[4] = { SR_SOURCE_SCREEN, SR_SOURCE_WINDOW, SR_SOURCE_BROWSER, SR_SOURCE_REGION };
+    for (int p = 0; p < 3; p++) {
+        for (int s = 0; s < 4; s++) {
+            const char *lbl = sr_capture_source_label(srcs[s]);
+            sr_format_source_ready_summary(protos[p], srcs[s], true, "", sum, sizeof(sum));
+            assert(strstr(sum, "Ready") != NULL);
+            assert(strstr(sum, lbl) != NULL);
+
+            sr_format_source_ready_summary(protos[p], srcs[s], false, "", sum, sizeof(sum));
+            assert(strstr(sum, "Pending") != NULL);
+            assert(strstr(sum, lbl) != NULL);
+
+            sr_format_source_ready_summary(protos[p], srcs[s], false, "picked canceled", sum, sizeof(sum));
+            assert(strstr(sum, "Not selected") != NULL);
+            assert(strstr(sum, "picked canceled") != NULL);
+        }
+    }
+    char small_sum[8];
+    sr_format_source_ready_summary(SR_PROTO_WAYLAND, SR_SOURCE_SCREEN, true, "1920x1080", small_sum, sizeof(small_sum));
+    assert(strlen(small_sum) < sizeof(small_sum));
+
+    /* 6. Extended edge cases for sr_format_tray_tooltip & SrMonitorEntry */
+    sr_format_tray_tooltip(false, true, SR_SOURCE_BROWSER, 99, tip, sizeof(tip));
+    assert(strstr(tip, "Ready") != NULL);
+    assert(strstr(tip, "Paused") == NULL);
+
+    sr_format_tray_tooltip(true, false, SR_SOURCE_SCREEN, -10, tip, sizeof(tip));
+    assert(strstr(tip, "Recording") != NULL);
+    assert(strstr(tip, "00:00") != NULL);
+
+    sr_format_tray_tooltip(true, true, SR_SOURCE_BROWSER, 3661, tip, sizeof(tip));
+    assert(strstr(tip, "Paused") != NULL);
+    assert(strstr(tip, "Browser Tab / Window") != NULL);
+    assert(strstr(tip, "01:01:01") != NULL);
+
+    char small_tip[8];
+    sr_format_tray_tooltip(true, false, SR_SOURCE_SCREEN, 42, small_tip, sizeof(small_tip));
+    assert(strlen(small_tip) < sizeof(small_tip));
+
+    SrMonitorEntry mon = { .index = 1, .x = 1920, .y = 0, .width = 2560, .height = 1440, .name = "DP-1" };
+    assert(mon.index == 1 && mon.x == 1920 && mon.width == 2560 && strcmp(mon.name, "DP-1") == 0);
+}
+
 int main(void) {
     test_display_detection();
     test_region_normalization_and_parsing();
@@ -750,6 +924,7 @@ int main(void) {
     test_audio_probing_and_fallbacks();
     test_wayland_gstreamer_preflight();
     test_shortcuts_and_formatting();
+    test_upfront_source_and_tray_helpers();
     printf("[OK] All native C11 core unit tests passed.\n");
     return 0;
 }

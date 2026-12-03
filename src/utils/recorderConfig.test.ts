@@ -369,4 +369,73 @@ test('getRecorderWorkflowGuidance provides 3-step contextual guidance across all
   });
   assert.equal(completed.step, 3);
   assert.match(completed.headline, /ready/i);
+
+  // Upfront sourceReady guidance (true/false + preparedLabel)
+  const readyMonitor = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'monitor',
+    hasRegion: false,
+    sourceReady: true,
+    preparedLabel: 'Built-in Display (1920×1080)',
+    recordCombo: 'F9',
+  });
+  assert.equal(readyMonitor.step, 1);
+  assert.match(readyMonitor.headline, /Built-in Display \(1920×1080\)/);
+  assert.match(readyMonitor.nextActionHint, /no second prompt/i);
+
+  const readyWindowNoLabel = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'window',
+    hasRegion: false,
+    sourceReady: true,
+    preparedLabel: null,
+  });
+  assert.equal(readyWindowNoLabel.step, 1);
+  assert.equal(readyWindowNoLabel.headline, 'Capture source ready');
+  assert.match(readyWindowNoLabel.nextActionHint, /no second prompt/i);
+
+  const readyRegionWithArea = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'region',
+    hasRegion: true,
+    region: { x: 10, y: 20, width: 400, height: 300 },
+    sourceReady: true,
+    preparedLabel: 'HDMI-1 (1920×1080)',
+  });
+  assert.equal(readyRegionWithArea.step, 1);
+  assert.match(readyRegionWithArea.headline, /400×300/);
+  assert.match(readyRegionWithArea.nextActionHint, /HDMI-1 \(1920×1080\)/);
+  assert.match(readyRegionWithArea.nextActionHint, /no second prompt/i);
+
+  const readyRegionNoArea = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'region',
+    hasRegion: false,
+    sourceReady: true,
+    preparedLabel: 'HDMI-1 (1920×1080)',
+  });
+  assert.equal(readyRegionNoArea.step, 1);
+  assert.match(readyRegionNoArea.nextActionHint, /Live preview ready/i);
+
+  const notReadyMonitor = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'monitor',
+    hasRegion: false,
+    sourceReady: false,
+    preparedLabel: 'Ignored Label',
+  });
+  assert.equal(notReadyMonitor.headline, 'Ready to record your screen');
+
+  const readyBrowserBlankLabel = getRecorderWorkflowGuidance({
+    state: 'idle',
+    sourceType: 'browser',
+    hasRegion: false,
+    sourceReady: true,
+    preparedLabel: '   ',
+    recordCombo: 'Ctrl+Alt+R',
+  });
+  assert.equal(readyBrowserBlankLabel.step, 1);
+  assert.equal(readyBrowserBlankLabel.headline, 'Capture source ready');
+  assert.match(readyBrowserBlankLabel.nextActionHint, /Ctrl\+Alt\+R/);
+  assert.match(readyBrowserBlankLabel.nextActionHint, /no second prompt/i);
 });

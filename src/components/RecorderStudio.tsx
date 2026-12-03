@@ -10,17 +10,21 @@ import {
   Download,
   FolderOpen,
   Globe,
+  Maximize2,
   Mic,
   Monitor,
   MousePointer,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Square,
   Volume2,
   X,
 } from 'lucide-react';
 import type { RecordedClip, SystemInfo } from '../types';
+import { useDisplaySourceSession } from '../hooks/useDisplaySourceSession';
+import { useRecordingTrayPip } from '../hooks/useRecordingTrayPip';
 import { buildLinuxCapturePipelineSummary } from '../utils/displayServer';
 import {
   buildDisplayMediaConstraints,
@@ -97,8 +101,14 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   const [selectedRegion, setSelectedRegion] = useState<RegionRect | null>(null);
   const [dragOrigin, setDragOrigin] = useState<{ x: number; y: number } | null>(null);
   const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
+  const [isMinimizedForRecording, setIsMinimizedForRecording] = useState<boolean>(false);
+  const [activeTargetLabel, setActiveTargetLabel] = useState<string>('');
+
+  const displaySession = useDisplaySourceSession();
 
   const liveVideoRef = useRef<HTMLVideoElement | null>(null);
+  const stagePreviewVideoRef = useRef<HTMLVideoElement | null>(null);
+  const idlePreviewVideoRef = useRef<HTMLVideoElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const stageDimsRef = useRef<{ width: number; height: number }>({ width: 640, height: 360 });
   const sourceDimsRef = useRef<{ width: number; height: number }>({ width: 1280, height: 720 });
@@ -173,6 +183,26 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     }
   };
 
+  // Sync upfront prepared stream to preview video elements (including behind Select Area stage)
+  useEffect(() => {
+    const stream = displaySession.hasLivePreparedStream
+      ? displaySession.preparedStreamRef.current
+      : null;
+
+    if (stagePreviewVideoRef.current) {
+      stagePreviewVideoRef.current.srcObject = sourceType === 'region' ? stream : null;
+      if (sourceType === 'region' && stream) {
+        stagePreviewVideoRef.current.play().catch(() => undefined);
+      }
+    }
+    if (idlePreviewVideoRef.current) {
+      idlePreviewVideoRef.current.srcObject = sourceType !== 'region' ? stream : null;
+      if (sourceType !== 'region' && stream) {
+        idlePreviewVideoRef.current.play().catch(() => undefined);
+      }
+    }
+  }, [displaySession.hasLivePreparedStream, displaySession.preparedStreamRef, sourceType]);
+
   // Cleanup active streams on unmount
   useEffect(() => {
     return () => {
@@ -209,6 +239,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   };
 
   const finalizeRecordingToMp4 = async (rawBlob: Blob, durationSec: number) => {
+    setIsMinimizedForRecording(false);
     setStudioState('converting');
     setAudioLevel(0);
 
@@ -287,7 +318,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     }
   };
 
-  const beginRecordingWithStream = async (displayStream: MediaStream) => {
+  const beginRecordingWithStream = async (displayStream: MediaStream, labelOverride?: string) => {
     let micStream: MediaStream | null = null;
     if (micAudio && navigator.mediaDevices?.getUserMedia) {
       try {
@@ -329,6 +360,16 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
       };
     }
 
+    const fallbackSourceLabel =
+      sourceTypeRef.current === 'monitor'
+        ? 'Entire Screen'
+        : sourceTypeRef.current === 'window'
+          ? 'Window'
+          : sourceTypeRef.current === 'region'
+            ? 'Select Area'
+            : 'Browser Tab';
+    setActiveTargetLabel(labelOverride || vTrack?.label?.trim() || fallbackSourceLabel);
+
     const mixer = createRecordingStreamMixer(displayStream, micStream, systemAudio);
     mixerRef.current = mixer;
 
@@ -358,6 +399,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
 
     recorder.onstop = () => {
       clearTimers();
+      setIsMinimizedForRecording(false);
       const recordedDuration = Math.max(1, elapsedRef.current);
       const finalBlob = new Blob(chunksRef.current, {
         type: recorder.mimeType || 'video/webm',
@@ -381,6 +423,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     setLatestClip(null);
     recorder.start(250);
     setStudioState('recording');
+    setIsMinimizedForRecording(true);
     startTimers();
   };
 
@@ -451,9 +494,66 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     }, 1000);
   };
 
+  const handleSelectSourceAndPrompt = async (
+    target: CaptureSourceType,
+    forcePrompt: boolean = false
+  ) => {
+    if (isBusy) return;
+    setSourceType(target);
+    setErrorMessage(null);
+
+    if (
+      !forcePrompt &&
+      displaySession.hasLivePreparedStream &&
+      displaySession.preparedSourceType === target
+    ) {
+      return;
+    }
+
+    const res = await displaySession.acquireSource({
+      sourceType: target,
+      systemAudio,
+      micAudio,
+      includeCursor,
+    });
+
+    if (res.ok) {
+      sourceDimsRef.current = { width: res.width, height: res.height };
+      return;
+    }
+
+    if (res.error === 'Source selection superseded.') return;
+
+    const rawMsg = res.error;
+    if (
+      rawMsg.toLowerCase().includes('permission') ||
+      rawMsg.toLowerCase().includes('disallowed') ||
+      rawMsg.toLowerCase().includes('not allowed') ||
+      rawMsg.toLowerCase().includes('denied')
+    ) {
+      setErrorMessage(
+        'Screen selection was canceled or restricted by browser iframe permissions. On Debian desktop (.deb) or a standalone browser tab, native screen picking opens directly—or click "Try Simulated Test Screen" to test MP4 recording right here.'
+      );
+    } else {
+      setErrorMessage(rawMsg);
+    }
+  };
+
   const handleStartDisplayCapture = async () => {
     if (!validateRegionBeforeStart()) return;
     setErrorMessage(null);
+
+    const preparedLabel = displaySession.preparedSourceLabel || undefined;
+    const preparedStream = displaySession.consumePreparedStream(sourceType);
+    if (preparedStream) {
+      if (countdownDuration > 0) {
+        startCountdownWithStream(preparedStream, null);
+      } else {
+        await beginRecordingWithStream(preparedStream, preparedLabel);
+      }
+      return;
+    }
+
     setStudioState('requesting');
 
     try {
@@ -544,7 +644,29 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     }
   };
 
+  const handleRestoreStudio = () => {
+    setIsMinimizedForRecording(false);
+    trayPip.closePipTray();
+  };
+
+  const handleStopAndRestore = () => {
+    setIsMinimizedForRecording(false);
+    trayPip.closePipTray();
+    handleStopRecording();
+  };
+
+  const trayPip = useRecordingTrayPip({
+    active: studioState === 'recording' || studioState === 'paused',
+    paused: studioState === 'paused',
+    elapsedSeconds,
+    sourceLabel: activeTargetLabel,
+    onTogglePause: handlePauseResume,
+    onStopAndRestore: handleStopAndRestore,
+    onRestoreStudio: handleRestoreStudio,
+  });
+
   const isBusy =
+    displaySession.isRequestingSource ||
     studioState === 'requesting' ||
     studioState === 'countdown' ||
     studioState === 'recording' ||
@@ -695,8 +817,13 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
   const resetToIdle = () => {
     setLatestClip(null);
     setErrorMessage(null);
+    setIsMinimizedForRecording(false);
+    trayPip.closePipTray();
     setStudioState('idle');
   };
+
+  const sourceReadyForTarget =
+    displaySession.hasLivePreparedStream && displaySession.preparedSourceType === sourceType;
 
   const guidance = getRecorderWorkflowGuidance({
     state: studioState,
@@ -705,6 +832,8 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
     region: selectedRegion,
     countdownRemaining,
     recordCombo: comboFor('toggleRecord'),
+    sourceReady: sourceReadyForTarget,
+    preparedLabel: sourceReadyForTarget ? displaySession.preparedSourceLabel : null,
   });
 
   const workflowSteps: { step: 1 | 2 | 3; label: string }[] = [
@@ -887,8 +1016,52 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
         </div>
       </div>
 
-      {/* Main 2-Column Simple Recorder Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+      {/* Minimized Studio Notice while actively recording in floating tray mode */}
+      {isMinimizedForRecording && (studioState === 'recording' || studioState === 'paused') && (
+        <div
+          data-testid="minimized-studio-notice"
+          className="bg-white border border-slate-200 rounded-xl p-6 flex flex-wrap items-center justify-between gap-4"
+        >
+          <div className="space-y-1">
+            <h2 className="text-sm font-semibold text-slate-900">
+              Studio Minimized During {studioState === 'paused' ? 'Paused ' : ''}Capture
+            </h2>
+            <p className="text-xs text-slate-600">
+              Capturing <span className="font-medium text-slate-800">{activeTargetLabel || 'screen'}</span> · Use
+              the floating tray bar below or press <kbd className="font-mono">{comboFor('toggleRecord')}</kbd> to
+              Stop &amp; Save MP4.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            {trayPip.isPipSupported && !trayPip.isPipOpen && (
+              <button
+                type="button"
+                onClick={() => void trayPip.openPipTray()}
+                className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+              >
+                <span>Pop Out Mini-Tray</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={handleRestoreStudio}
+              className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-slate-900 bg-slate-100 hover:bg-slate-200 rounded-lg transition-colors"
+            >
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Restore Studio</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main 2-Column Simple Recorder Layout (kept mounted so liveVideoRef stays intact while minimized) */}
+      <div
+        className={
+          isMinimizedForRecording && (studioState === 'recording' || studioState === 'paused')
+            ? 'hidden'
+            : 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch'
+        }
+      >
         {/* Left Column: Capture Settings */}
         <div className="lg:col-span-5 bg-white border border-slate-200 rounded-xl p-6 flex flex-col justify-between space-y-5">
           <div className="space-y-5">
@@ -922,8 +1095,7 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                       disabled={isBusy}
                       aria-pressed={selected}
                       onClick={() => {
-                        setSourceType(opt.id);
-                        setErrorMessage(null);
+                        void handleSelectSourceAndPrompt(opt.id, false);
                       }}
                       className={`flex flex-col items-start p-2.5 rounded-lg border text-left transition-colors disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-600 ${
                         selected
@@ -946,6 +1118,30 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   );
                 })}
               </div>
+
+              {sourceReadyForTarget && (
+                <div
+                  data-testid="source-ready-banner"
+                  className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-emerald-50 border border-emerald-200 text-xs"
+                >
+                  <div className="flex items-center gap-1.5 min-w-0 text-emerald-900">
+                    <Check className="w-3.5 h-3.5 text-emerald-600 shrink-0" aria-hidden="true" />
+                    <span data-testid="prepared-source-label" className="font-medium truncate">
+                      {displaySession.preparedSourceLabel || 'Capture source ready'}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    data-testid="change-source-btn"
+                    disabled={isBusy}
+                    onClick={() => void handleSelectSourceAndPrompt(sourceType, true)}
+                    className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold text-emerald-900 bg-white border border-emerald-300 hover:bg-emerald-100 rounded-md transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                  >
+                    <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                    <span>Change Source</span>
+                  </button>
+                </div>
+              )}
             </div>
 
             {/* 2. Audio & Mouse Cursor Options */}
@@ -1359,6 +1555,14 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                   onMouseLeave={handleStageMouseUp}
                   className="relative w-full h-full min-h-[320px] select-none cursor-crosshair bg-slate-900 focus:outline-2 focus:outline-red-500"
                 >
+                  {sourceReadyForTarget && (
+                    <video
+                      ref={stagePreviewVideoRef}
+                      muted
+                      playsInline
+                      className="pointer-events-none absolute inset-0 w-full h-full object-contain opacity-85"
+                    />
+                  )}
                   {/* Clean subtle rule-of-thirds framing guides */}
                   <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-35">
                     <div className="border-r border-b border-dashed border-slate-600" />
@@ -1398,6 +1602,13 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
                     />
                   )}
                 </div>
+              ) : sourceReadyForTarget ? (
+                <video
+                  ref={idlePreviewVideoRef}
+                  muted
+                  playsInline
+                  className="w-full h-full object-contain"
+                />
               ) : (
                 <div className="text-center px-8 max-w-md space-y-3">
                   <Monitor className="w-10 h-10 text-slate-500 mx-auto" aria-hidden="true" />
@@ -1533,6 +1744,81 @@ export const RecorderStudio: React.FC<RecorderStudioProps> = ({
           )}
         </div>
       </div>
+
+      {/* Compact Floating Tray Controller Bar while minimized during recording */}
+      {isMinimizedForRecording && (studioState === 'recording' || studioState === 'paused') && (
+        <div
+          role="region"
+          aria-label="Recording tray controls"
+          data-testid="recording-tray-bar"
+          className="fixed bottom-5 right-5 z-50 bg-slate-900 text-white border border-slate-700 rounded-xl shadow-xl px-4 py-2.5 flex flex-wrap items-center gap-3 max-w-[calc(100vw-2rem)]"
+        >
+          <div className="flex items-center gap-2 text-xs">
+            <span
+              className={`w-2.5 h-2.5 rounded-full shrink-0 ${
+                studioState === 'paused' ? 'bg-amber-400' : 'bg-red-500 animate-pulse'
+              }`}
+              aria-hidden="true"
+            />
+            <span className="font-semibold whitespace-nowrap">
+              {studioState === 'paused' ? 'Paused' : 'Recording'}
+            </span>
+            <span className="font-mono font-bold tabular-nums text-red-200">
+              {formatDuration(elapsedSeconds)}
+            </span>
+            <span aria-hidden="true" className="text-slate-500">
+              ·
+            </span>
+            <span
+              data-testid="tray-target-label"
+              className="text-slate-300 truncate max-w-[160px]"
+            >
+              {activeTargetLabel || 'Screen'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid="tray-pause-btn"
+              onClick={handlePauseResume}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg transition-colors whitespace-nowrap"
+            >
+              {studioState === 'paused' ? (
+                <>
+                  <Play className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Resume</span>
+                </>
+              ) : (
+                <>
+                  <Pause className="w-3.5 h-3.5" aria-hidden="true" />
+                  <span>Pause</span>
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="tray-stop-btn"
+              onClick={handleStopAndRestore}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-red-600 hover:bg-red-700 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Square className="w-3 h-3 fill-current" aria-hidden="true" />
+              <span>Stop &amp; Save MP4</span>
+            </button>
+
+            <button
+              type="button"
+              data-testid="tray-restore-btn"
+              onClick={handleRestoreStudio}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-slate-200 bg-slate-800 hover:bg-slate-700 border border-slate-600 rounded-lg transition-colors whitespace-nowrap"
+            >
+              <Maximize2 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Restore Studio</span>
+            </button>
+          </div>
+        </div>
+      )}
     </section>
   );
 };
