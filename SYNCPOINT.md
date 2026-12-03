@@ -1,91 +1,86 @@
-# ScreenRec — End-of-Session Syncpoint & Continuity Handoff
+# ScreenRec — End-of-Session Syncpoint & Handoff
 
 ## 1. Syncpoint Metadata
 
-- **Local Timestamp**: `2026-11-30T00:12:00+05:30`
-- **UTC Timestamp**: `2026-11-29T18:42:00+00:00`
+- **Local Timestamp**: `2026-12-04T00:58:29+0530`
+- **UTC Timestamp**: `2026-12-03T19:28:29Z`
 - **Linux Hostname & Kernel**: `zorin-bedroom` (`Linux 7.0.0-44-generic`, user `dastoor`, `uid=1000`)
-- **Workspace Root**: `/home/dastoor/Projects/ScreenRec`
-- **Antigravity Session**: `[ScreenRec — v2.3.0 Guided Recording Workflow & Spec [Syncpoint 2026-11-30]](conversation://ee7c228f-b77e-407b-83ad-d2b484d2debb)`
-- **Git Branch & Pre-Syncpoint Commit**: `main` at `663df42a98aeb693069c722544786c367ef0cce5` (tag `v2.3.0`, synced with `origin/main`)
-- **Local Git Stashes**: `0` (`<none>`)
+- **Workspace Path**: `/home/dastoor/Projects/ScreenRec`
+- **Antigravity Session Link**: [ee7c228f-b77e-407b-83ad-d2b484d2debb](conversation://ee7c228f-b77e-407b-83ad-d2b484d2debb)
+- **Git Branch & Pre-Syncpoint Commit**: `main` at `957634c3fae39dd0c3b3e0e7ab8d8b25af9617b7` (`tag: v2.4.0`)
+- **Remote Sync Status**: `main` matches `origin/main` cleanly (`ahead=0`, `behind=0`)
+- **Local Git Stash Count**: `0`
 - **User Syncpoint Note**: `None provided`
 
 ---
 
 ## 2. Accomplished This Session
 
-1. **Release Sync & Version Alignment (`v2.0.0`, `2af2c68`)**:
-   - Synchronized app version strings across `package.json`, `src/version.ts`, `native/src/core.h`, `README.md`, TopBar/Footer UI badges, and GitHub Release URLs.
-2. **Wayland PipeWire Capture, Window Controls & Rectangular Area Recording (`v2.1.0`, `8f51687`)**:
-   - Switched Wayland GStreamer pipeline to `I420` + `matroskamux` (`fd=1` pipe to `ffmpeg`), restored explicit GTK3 window controls, and implemented interactive `Select Area` rectangular crop recording across X11 (`x11grab`), Wayland Portal (`crop` filter), and Web (`POST /api/convert-mp4`).
-3. **Encoding Hang Fix & Custom HeaderBar Controls (`v2.2.0`, `b50c9ee`)**:
-   - Eliminated the infinite `"Encoding MP4..."` hang on stop by adding `-shortest` and `amix duration=first`, `videorate` `30/1` EOS flush, silent `pacat /dev/zero` monitor keepalive, non-blocking `stderr` readers (`O_NONBLOCK` + `g_unix_fd_add`), and a `4.0s` finalize watchdog circuit breaker (`800ms` x `5`).
-   - Added Cairo-drawn `28x28` Minimize, Restore, Maximize, and Close buttons to `GtkHeaderBar` in [native/src/main.c](native/src/main.c).
-4. **Workspace Release Discipline (`v2.2.1`, `98e1ca3`)**:
-   - Added directory-scoped [GEMINI.md](GEMINI.md) automating semantic version sync, full native/web/`.deb` verification, tag creation, and GitHub Release checks after code changes.
-5. **Exhaustive Specification (`SPEC.md`, `9ab3516`)**:
-   - Generated 13-section repository specification [SPEC.md](SPEC.md) pinned to baseline commit `98e1ca37c072b0f86f9e8ef710e39a2a78b592c8`.
-6. **Smoother Guided Recording Workflow (`v2.3.0`, `663df42`)**:
-   - Added pure workflow helpers `computePresetRegionRect`, `getRecorderWorkflowGuidance`, `RegionPreset`, and `WorkflowStepIndex` in [src/utils/recorderConfig.ts](src/utils/recorderConfig.ts).
-   - Redesigned [src/components/RecorderStudio.tsx](src/components/RecorderStudio.tsx), [src/App.tsx](src/App.tsx), and [src/components/RecordingsList.tsx](src/components/RecordingsList.tsx) with a compact expandable environment bar, 3-step visual workflow stepper, dynamic guidance banner, `Center 75%` and `Full Frame` 1-click area presets, uncropped-region start guard, optional cancellable `3s` pre-record countdown (`0s` default), off-tab `clip-ready-banner`, and direct post-recording handoff actions.
-   - Added `sr_format_bytes` and `sr_capture_source_label` in [native/src/core.h](native/src/core.h) and [native/src/core.c](native/src/core.c), and refined [native/src/main.c](native/src/main.c) with collapsible technical display details (`GtkRevealer`), 3-step label (`workflow_step_label`), idle control hiding (`Pause` and `mic_combo`), Wayland window picker clarity, `APP_STATE_COUNTDOWN` (`3s` toggle), and post-save recovery (`Save MP4 As` / `Discard` plus `Play Video` / `Open Folder`).
-   - Verified `make -C native clean && make -C native test`, `npm run lint`, `npm run build`, `npm run build:deb` (`screenrec_2.3.0_amd64.deb`), all **46/46** tests in `npm test` (including [tests/workflow-e2e.test.ts](tests/workflow-e2e.test.ts)), and published `v2.3.0` via GitHub Actions run `46295716622` (`https://github.com/ddastoor/ScreenRec/releases/tag/v2.3.0`).
-7. **Global Machine Skill Created (Outside Repo)**:
-   - Installed `/make-syncpoint` globally at `/home/dastoor/.gemini/config/skills/make-syncpoint/SKILL.md` with companion runtime scanner `/home/dastoor/.gemini/config/skills/make-syncpoint/scripts/scan_syncpoint_state.sh`.
+1. **Completed & Released `ScreenRec v2.4.0` (`957634c3fae39dd0c3b3e0e7ab8d8b25af9617b7`)**:
+   - Implemented smooth upfront capture-target selection, auto-minimize on start, and tray/restore stop controls across **X11**, **Wayland**, and the **Web Studio**:
+     - **Native C11 + GTK3 (`native/src/`)**:
+       - `native/src/wayland_portal.h` (lines 1–34) and `native/src/wayland_portal.c` (lines 1–493): Upfront `xdg-desktop-portal` ScreenCast stream acquisition cached in `SrWaylandPortalStream` (`active_portal` at `native/src/main.c#L79`) with clean tear-down via `sr_wayland_portal_close_screencast` (`native/src/wayland_portal.h#L32`, called across `native/src/main.c` lines 442, 1363, 1411, 1478, 1562, 1629, 1680, 2215) whenever switching targets, changing source, or closing.
+       - `native/src/main.c` (lines 1–5078) and `native/src/core.c` / `native/src/core.h`:
+         - Selecting `Entire Screen`, `App Window`, `Browser Tab / Window`, or `Select Area` in Card 1 runs upfront X11 confirmation or Wayland portal acquisition immediately and allows switching via a Change Source button rather than re-prompting on `Start Recording`.
+         - Clicking `Start Recording` uses the cached/selected source immediately, respects any configured Delay, pumps GTK events, and auto-iconifies the main window (`gtk_window_iconify` at `native/src/main.c#L2871` and `#L2963`).
+         - Added multi-layer active recording tray integration with zero new shared library dependencies in `DEBIAN/control` (`GtkStatusIcon` on X11, `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` over `GDBusConnection` at `native/src/main.c#L173,#L3013,#L3455`, and compact floating `tray_bar_window` `#sr-tray-bar` fallback at `native/src/main.c#L184,#L3542-L3547`).
+         - Tray actions (`Stop & Save MP4`, `Pause / Resume`, `Restore Window`) and window restore (`gtk_window_deiconify` at `native/src/main.c#L2954`) cleanly stop capture, restore the main window if minimized, and surface Save MP4.
+         - Added `in_self_test` and `suppress_auto_picker` guards (`native/src/main.c#L142-L143,#L325-L363,#L533,#L607,#L2425-L2514`) so programmatic toggles in `--gui-self-test` never block headless Xvfb runs on modal pickers or portals.
+     - **Web Studio (`src/`)**:
+       - `src/hooks/useDisplaySourceSession.ts` (lines 1–234): Upfront `getDisplayMedia` acquisition on Card 1 target selection, automatic cleanup of superseded `MediaStream` tracks on switch/race/ended/unmount, Change Source replacement, and zero second prompt on recording start.
+       - `src/hooks/useRecordingTrayPip.ts` (lines 1–187): Document Picture-in-Picture mini-tray lifecycle (`Stop & Save MP4`, `Pause / Resume`, `Restore Studio`).
+       - `src/components/RecorderStudio.tsx` (lines 1–1824) and `src/App.tsx` (lines 1–385): Upfront preview integration, collapse/minimize into compact floating `recording-tray-bar` (`src/components/RecorderStudio.tsx#L1753`) during active recording, pause/resume sync, and restore-to-stop workflow.
+   - **Synchronized Version `2.4.0`**: Updated `package.json`, `package-lock.json`, `src/version.ts`, `native/src/core.h`, and `README.md`.
+   - **Added Spec-Anchored Verification Tests**: Added/updated `native/tests/test_native_core.c`, `native/tests/test_wayland_portal.c`, `src/utils/recorderConfig.test.ts`, `tests/native-workflow.test.ts`, `tests/web-ui.test.ts`, `tests/web-workflow-runtime.test.ts`, and `tests/workflow-e2e.test.ts`.
+   - **Full Build & Test Suite Verified Passing Before Release (`957634c`)**:
+     - `make -C native clean && make -C native test` — passed (unit tests + headless GTK3 Xvfb GUI & MP4 test).
+     - `npm run lint` (`tsc --noEmit`) — exited `0`.
+     - `npm run build` (`vite build`) — exited `0` (`dist/assets/index-BuwtjwXj.js`, `dist/assets/index-yD2B8Z07.css`).
+     - `npm run build:deb` — built `dist-deb/screenrec_2.4.0_amd64.deb` (`61644 bytes`, SHA256 `47c9a567f7234be16197bc6511c140756d73c7219c66f7d8b09d21f95c136a1c`).
+     - `npm test` — `53` passing tests, `0` failures (`53/53` green).
+     - Verified `native/bin/screenrec` mode `755` and zero `_GNU_SOURCE` usage in `native/src/*.c`.
+   - **GitHub Release Published**: Pushed `main` and annotated tag `v2.4.0`; `https://github.com/ddastoor/ScreenRec/releases/tag/v2.4.0` published `ScreenRec v2.4.0` with assets `screenrec_2.4.0_amd64.deb` (`66154` bytes) and `SHA256SUMS.txt` (`92` bytes).
+   - **Saved Workflow Orchestrator Artifact**: Archived the `v2.4.0` workflow orchestrator script to `.syncpoint/artifacts/orchestrate_v240.py` and prior syncpoint state to `.syncpoint/history/SYNCPOINT-20261204-005828.md`.
 
 ---
 
 ## 3. Exact In-Flight State at Shutdown
 
-- **Code & Build State**: Zero half-finished edits, zero unstaged/uncommitted code changes prior to this syncpoint, and zero failing tests (`v2.3.0` is green locally and on GitHub Releases).
-- **Documentation Sync Delta Pending**: [SPEC.md](SPEC.md) currently records baseline commit `98e1ca37c072b0f86f9e8ef710e39a2a78b592c8` (`v2.2.1`) on line 1. It has not yet been updated to include the `v2.3.0` (`663df42`) guided workflow additions or `.syncpoint/` / `SYNCPOINT.md`.
-- **Tracked Syncpoint Artifacts Stored**:
-  - `.syncpoint/artifacts/orchestrate.py`: Tiered Python `run_workflow` orchestration harness used to plan, implement, test, and verify `v2.3.0`.
-  - `.syncpoint/runtime-snapshot.txt`: Sanitized snapshot from `scan_syncpoint_state.sh` captured prior to commit.
-- **Uncommittable / Local-Only Paths & Structures (Zero Secrets Committed)**:
-  - **Environment Configuration**: Neither `.env` nor `.env.local` exists in `/home/dastoor/Projects/ScreenRec`. Reference template `.env.example` defines optional keys `PORT` (default `3000`), `NODE_ENV` (default `development`), `XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`, and `DISPLAY`.
-  - **Reproducible Gitignored Build Outputs**: `/home/dastoor/Projects/ScreenRec/node_modules/`, `/home/dastoor/Projects/ScreenRec/dist/`, `/home/dastoor/Projects/ScreenRec/dist-deb/`, `/home/dastoor/Projects/ScreenRec/native/bin/test_native_core`, and `/home/dastoor/Projects/ScreenRec/native/bin/*.png` (rebuilt via `npm ci`, `make -C native test`, `npm run build`, and `npm run build:deb`).
-  - **Machine-Global Customizations & Tooling**:
-    - Global Antigravity skills root: `/home/dastoor/.gemini/config/skills/` (`make-syncpoint`, `run-workflow-prompt-writer`, `update-spec`, `android-cli`).
-    - Local GTK3 build headers resolve via `pkg-config` (cached GTK3 sysroot headers at `/home/dastoor/.cache/snipclip-sysroot/usr/include/` when configured alongside system `/usr/include`).
+- **Code & Working Tree State**: Zero partial refactors, zero failing tests, zero uncommitted source edits, and zero local stashes (`v2.4.0` shipped cleanly at `957634c`).
+- **Pending Follow-Up Documentation Item**: `/home/dastoor/Projects/ScreenRec/SPEC.md` (lines 1–789) currently documents baseline commit `0439594b027f5e0977b88bc4bd85e0303b948b6d` (`v2.3.1`) and has not yet been updated via `/update-spec` to document the `v2.4.0` upfront target selection, auto-minimize, and system tray architecture.
+- **Background Tasks Stopped at Shutdown**: Cancelled lingering CI polling task `ee7c228f-b77e-407b-83ad-d2b484d2debb/task-832` (`gh run watch 47184361743`) after confirming `v2.4.0` release assets were already live on GitHub Releases. Note that GitHub Actions workflow runs `47184361743` (`Build & Publish Native GTK3 Debian (.deb) Release` on `v2.4.0`) and `CI Test` on `main` were completing post-upload cleanup remotely at shutdown.
 
 ---
 
 ## 4. Decisions, Constraints & Dead Ends
 
-- **POSIX Feature Macros & GLIBC ABI Gate**: All C sources under `native/src/*.c` must keep `#define _DEFAULT_SOURCE` and `#define _POSIX_C_SOURCE 200809L` and never add `_GNU_SOURCE`. Release CI compiles on `ubuntu-22.04` (`GLIBC <= 2.34`), [tests/debian-package.test.ts](tests/debian-package.test.ts) enforces `GLIBC <= 2.36`, and `native/bin/screenrec` must maintain `0755` executable mode.
-- **Multi-Distro Debian `t64` Compatibility**: `DEBIAN/control` in [scripts/build-deb.mjs](scripts/build-deb.mjs) deliberately depends on `libgtk-3-bin` (never `libgtk-3-0` or `libgtk-3-0t64` and zero `|` alternates) so GUI installers (GNOME Software, KDE Discover `aptcc`, GDebi) work uniformly across Debian 12/13 and Ubuntu 22.04/24.04+.
-- **Wayland Capture Dead Ends Already Ruled Out**:
-  - Do not switch GStreamer caps to `format=BGRx ! matroskamux`: compositor `BGRx` caps negotiation fails and is guarded against by regression tests. Keep `videorate ! video/x-raw,framerate=30/1 ! videoconvert ! video/x-raw,format=I420 ! queue ! matroskamux streamable=true`.
-  - Do not remove `-shortest`, `amix duration=first`, or `pacat /dev/zero` monitor keepalive: without them, FFmpeg hangs indefinitely at `"Encoding MP4..."` when desktop monitor sinks go idle.
-- **Test Ordering Constraint**: [tests/web-ui.test.ts](tests/web-ui.test.ts) inspects compiled `dist/index.html` and `dist/assets/*.js`, so `npm run build` must run prior to `npm test`.
-- **Workspace Automation Boundaries**: [GEMINI.md](GEMINI.md) automates version bumps and GitHub releases after feature/bugfix changes, whereas `/update-spec` (`SPEC.md`-only) and `/make-syncpoint` (`SYNCPOINT.md` + `.syncpoint/` checkpoint only) intentionally skip version bumps and release tags.
+- **Zero New External Shared Libraries (`DEBIAN/control`)**: Kept packaging portable across Ubuntu/Debian/Zorin distributions by implementing tray controls purely with already-linked `gtk+-3.0`, `gio-unix-2.0` (`GDBusConnection`), `cairo`, and `libX11` rather than adding `libappindicator3` or `libayatana-appindicator3`.
+- **Multi-Distro C11 Feature Macros**: Every C source in `native/src/*.c` must keep `#define _DEFAULT_SOURCE` and `#define _POSIX_C_SOURCE 200809L` and never introduce `_GNU_SOURCE`; `native/bin/screenrec` must keep executable mode `0755`.
+- **Headless Xvfb Self-Test Guard**: Programmatic button toggles in `--gui-self-test` require `in_self_test` and `suppress_auto_picker` guards (`native/src/main.c`) so automated CI/local Xvfb tests never hang waiting on human portal/window pickers.
+- **`run_workflow` Primitive Constraint (Dead End Avoided)**: In dynamic Python scripts run by `run_workflow`, `phase("Name")` returns a string and must be invoked as a plain function call, never as `with phase("Name"):` (which raises `TypeError: 'str' object does not support the context manager protocol`).
+- **No Unprompted Release on `/make-syncpoint`**: Following `/make-syncpoint` rules, no version bump, git tag, or GitHub release is cut during the EOD checkpoint commit.
 
 ---
 
 ## 5. Post-Boot Linux Restoration Checklist
 
-No persistent daemons, dev servers (`PORT 3000`), `Xvfb` displays, or Docker/Podman containers need to be stopped or restored across reboot. Run these commands in a fresh terminal after booting `zorin-bedroom` tomorrow:
+Run these exact commands in a Linux terminal after cold boot (no Docker/Podman containers, databases, systemd project daemons, Python virtualenvs, or `.env` files are required for `ScreenRec`):
 
 ```bash
 cd /home/dastoor/Projects/ScreenRec
-git fetch origin && git status && git log -n 3 --oneline
-
-# Verify native C11+GTK3 and Web + Debian build/test baseline:
-make -C native test && npm run build && npm test
-
-# Optional — launch native GTK3 desktop application directly on Wayland/X11:
-./native/bin/screenrec
-
-# Optional — launch companion Express + Vite studio on http://localhost:3000:
-npm run dev
+git log -n 3 --oneline --decorate
+git status -sb
+make -C native test && npm test
 ```
+
+Optional commands if continuing interactive UI work after boot:
+- Run native GTK3 binary locally on desktop session: `./native/bin/screenrec`
+- Run Web Studio dev server interactively (TCP port `5173`): `npm run dev`
+- Check final remote CI run status for `957634c`: `gh run list --repo ddastoor/ScreenRec --limit 4`
 
 ---
 
 ## 6. Ordered Next Steps
 
-1. **Synchronize `SPEC.md` with `v2.3.0`**: Run `/update-spec` inside `/home/dastoor/Projects/ScreenRec` (executing Phase 2B incremental update against baseline `98e1ca37c072b0f86f9e8ef710e39a2a78b592c8`) so [SPEC.md](SPEC.md) incorporates the `v2.3.0` 3-step guided workflow helpers, UI controls, `APP_STATE_COUNTDOWN`, safe-save recovery, `tests/workflow-e2e.test.ts`, and `.syncpoint/` / `SYNCPOINT.md` layout.
-2. **Interactive Wayland Desktop Smoke Test (Optional)**: Run `./native/bin/screenrec` interactively on `zorin-bedroom` to verify real compositor ergonomics for the `3s` countdown, `Select Area` drag overlay, and post-save `Play Video` / `Open Folder` buttons.
-3. **Pick Up Next Backlog Items**: Decide whether to tackle technical debt cataloged in [SPEC.md](SPEC.md) Section 13 (non-blocking async OS probes in [src/server/systemProbe.ts](src/server/systemProbe.ts), native `--help` CLI flag in [native/src/main.c](native/src/main.c), or dynamic AppStream release date generation in [scripts/build-deb.mjs](scripts/build-deb.mjs)).
+1. **Step 1 — Verify Post-Boot Baseline & Sync `SPEC.md` to `v2.4.0`**: Run `make -C native test && npm test` inside `/home/dastoor/Projects/ScreenRec` to confirm green post-boot C11/GTK3 and Web Studio tests, then check `gh run list --repo ddastoor/ScreenRec --limit 4` and run `/update-spec` so `/home/dastoor/Projects/ScreenRec/SPEC.md` reflects `v2.4.0` (`957634c`).
+2. **Step 2 — Optional Desktop Smoke Test on Zorin OS**: Launch `./native/bin/screenrec` on X11/Wayland and verify upfront Card 1 source selection, auto-minimize on `Start Recording`, tray `Stop & Save MP4`, and window restore interactively.
