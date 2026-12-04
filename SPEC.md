@@ -1,8 +1,8 @@
-<!-- spec-baseline-commit: 0439594b027f5e0977b88bc4bd85e0303b948b6d -->
+<!-- spec-baseline-commit: 3f863f490d4d4ed13b95f9d39dab78d088eca7b9 -->
 # ScreenRec — Exhaustive System Specification
 
-- **Baseline Commit**: `0439594b027f5e0977b88bc4bd85e0303b948b6d` (`main`)
-- **Application Version**: `2.3.1` (`v2.3.1`)
+- **Baseline Commit**: `3f863f490d4d4ed13b95f9d39dab78d088eca7b9` (`main`)
+- **Application Version**: `2.4.1` (`v2.4.1`)
 - **Repository**: `https://github.com/ddastoor/ScreenRec`
 
 ## Table of Contents
@@ -27,8 +27,8 @@
 
 ScreenRec is a dual-surface Linux screen recording and Debian packaging project targeting Debian-based desktop distributions (Debian 12 Bookworm, Debian 13 Trixie, Ubuntu 22.04 and 24.04+ LTS, Linux Mint 21/22 and LMDE 6, MX Linux 23, Pop!_OS, KDE neon, Zorin OS, Elementary OS, Devuan, and Kali). It solves two operational problems:
 
-1. **Zero-Runtime-Wrapper Native Desktop Recording**: Provides a natively compiled C11 + GTK3 x86-64 ELF binary (`/usr/bin/screenrec`) packaged as a 1-click GUI-installable `.deb` (`screenrec_2.3.1_amd64.deb`) that automatically detects Wayland (`xdg-desktop-portal` + PipeWire via GStreamer + FFmpeg) versus X11 (`x11grab`) at GUI startup—including when launched from desktop application menus or root GUI package installers with stripped session environment variables—and guides users through a unified 3-stage workflow (`1. Target & Audio -> 2. Recording (with optional 3s Countdown) -> 3. Review & Save MP4`) supporting Entire Screen, Application Window, Browser Tab/Window, or Mouse-Selected Rectangular Area (`Select Area`) with System Audio, Microphone mixing, Mouse Cursor toggle, global shortcuts, progressive disclosure of display diagnostics, safe unsaved-MP4 recovery, and direct H.264/AAC `.mp4` export.
-2. **Companion Browser Studio & Packaging Server**: Provides a Node.js/Express + React 19 web application (`server.ts` + `src/`) following the same 3-step guided workflow (`1. Target & Audio -> 2. Recording -> 3. Review & Save`), supporting browser `getDisplayMedia` capture, a synthetic HTML5 Canvas + Web Audio test stream generator, 1-click area presets (`Center 75%`, `Full Frame`) with interactive crop framing and uncropped-start guard, optional `3s` pre-record countdown (`0s` Instant default), in-session clip management, server-side WebM-to-MP4 transcoding/cropping via FFmpeg (`POST /api/convert-mp4`), live Linux display/capability probing (`GET /api/system-info`), and on-demand `.deb` generation and download (`scripts/build-deb.mjs`, `GET /api/package/deb-info`, `GET /api/package/deb`).
+1. **Zero-Runtime-Wrapper Native Desktop Recording**: Provides a natively compiled C11 + GTK3 x86-64 ELF binary (`/usr/bin/screenrec`) packaged as a 1-click GUI-installable `.deb` (`screenrec_2.4.1_amd64.deb`) that automatically detects Wayland (`xdg-desktop-portal` + PipeWire via GStreamer + FFmpeg) versus X11 (`x11grab`) at GUI startup—including when launched from desktop application menus or root GUI package installers with stripped session environment variables—and guides users through an upfront-selection, low-friction 3-stage workflow (`1. Target & Audio (acquired upfront) -> 2. Minimized Recording + System Tray -> 3. Restore & Save MP4`). Selecting `Entire Screen`, `App Window`, `Browser Tab / Window`, or `Select Area` in Card 1 immediately acquires the X11 or Wayland `xdg-desktop-portal` capture source upfront (with Change Source replacement and clean portal teardown on switch), starts recording immediately on `Start Recording` with zero duplicate target prompt, automatically iconifies the main window (`gtk_window_iconify`) into a 3-layer system tray (`GtkStatusIcon`, D-Bus `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`, and compact floating `#sr-tray-bar` fallback), and restores the main window (`gtk_window_deiconify`) to surface direct H.264/AAC `.mp4` saving or unsaved-MP4 recovery.
+2. **Companion Browser Studio & Packaging Server**: Provides a Node.js/Express + React 19 web application (`server.ts` + `src/`) following the same upfront 3-step guided workflow (`1. Target & Audio -> 2. Recording -> 3. Review & Save`), immediately invoking `navigator.mediaDevices.getDisplayMedia` on Card 1 target click via `useDisplaySourceSession` (with Change Source and track cleanup on target switch), supporting a synthetic HTML5 Canvas + Web Audio test stream generator, 1-click area presets (`Center 75%`, `Full Frame`) with interactive crop framing and uncropped-start guard, optional `3s` pre-record countdown (`0s` Instant default), automatic minimization into a compact `recording-tray-bar` and optional Document Picture-in-Picture (`useRecordingTrayPip`) mini-tray during capture, in-session clip management, server-side WebM-to-MP4 transcoding/cropping via FFmpeg (`POST /api/convert-mp4`), live Linux display/capability probing (`GET /api/system-info`), and on-demand `.deb` generation and download (`scripts/build-deb.mjs`, `GET /api/package/deb-info`, `GET /api/package/deb`).
 
 ### System Boundaries & Execution Model
 
@@ -87,7 +87,7 @@ ScreenRec is a dual-surface Linux screen recording and Debian packaging project 
 
 ## 3. Repository Structure & Module Inventory
 
-### Non-Ignored Repository Tree (52 Tracked Files)
+### Non-Ignored Repository Tree (61 Tracked Files)
 
 ```text
 ScreenRec/
@@ -99,12 +99,16 @@ ScreenRec/
 ├── .gitignore
 ├── .syncpoint/
 │   ├── artifacts/
-│   │   └── orchestrate.py
+│   │   ├── orchestrate.py
+│   │   └── orchestrate_v240.py
+│   ├── history/
+│   │   └── SYNCPOINT-20261204-005828.md
 │   └── runtime-snapshot.txt
 ├── GEMINI.md
 ├── README.md
 ├── SPEC.md
 ├── SYNCPOINT.md
+├── crq-20261203-2344-upfront-target-minimize-tray.md
 ├── index.html
 ├── metadata.json
 ├── native/
@@ -118,7 +122,8 @@ ScreenRec/
 │   │   ├── wayland_portal.c
 │   │   └── wayland_portal.h
 │   └── tests/
-│       └── test_native_core.c
+│       ├── test_native_core.c
+│       └── test_wayland_portal.c
 ├── package-lock.json
 ├── package.json
 ├── public/
@@ -136,6 +141,9 @@ ScreenRec/
 │   │   ├── RecordingsList.tsx
 │   │   ├── ShortcutsPanel.tsx
 │   │   └── TopBar.tsx
+│   ├── hooks/
+│   │   ├── useDisplaySourceSession.ts
+│   │   └── useRecordingTrayPip.ts
 │   ├── index.css
 │   ├── main.tsx
 │   ├── server/
@@ -153,10 +161,13 @@ ScreenRec/
 │   │   ├── shortcuts.test.ts
 │   │   └── shortcuts.ts
 │   └── version.ts
+├── syncpoint-20261204_0058.md
 ├── tests/
 │   ├── debian-package.test.ts
+│   ├── native-workflow.test.ts
 │   ├── server-and-mp4.test.ts
 │   ├── web-ui.test.ts
+│   ├── web-workflow-runtime.test.ts
 │   └── workflow-e2e.test.ts
 ├── tsconfig.json
 └── vite.config.ts
@@ -170,38 +181,45 @@ ScreenRec/
 |---|---|---|
 | `.env.example` | 7 lines | Documents optional `PORT`, `NODE_ENV`, and display override variables (`XDG_SESSION_TYPE`, `WAYLAND_DISPLAY`, `DISPLAY`) |
 | `.github/workflows/ci.yml` | 50 lines | GitHub Actions CI (`ubuntu-22.04`) running native C11/GTK3 tests, `tsc --noEmit`, `vite build`, `build:deb`, and `npm test` |
-| `.github/workflows/release.yml` | 130 lines | GitHub Actions release workflow publishing `ScreenRec v<ver>` `.deb` + `SHA256SUMS.txt` on `main`/`master`/`v*.*.*` pushes or manual dispatch |
+| `.github/workflows/release.yml` | 131 lines | GitHub Actions release workflow publishing `ScreenRec v<ver>` `.deb` + `SHA256SUMS.txt` on `main`/`master`/`v*.*.*` pushes or manual dispatch |
 | `.gitignore` | 10 lines | Excludes build artifacts (`dist`, `dist-deb`, `native/bin/test_native_core`, `native/bin/*.png`), dependencies, logs, and `.env*` |
 | `.syncpoint/artifacts/orchestrate.py` | 535 lines | Archived Antigravity `run_workflow` orchestration script with tiered model routing (`pro`/`flash`/`flash_lite`), SHA-256 locked-test protection, workspace checkpoint rollback, and bounded repair circuit breakers |
-| `.syncpoint/runtime-snapshot.txt` | 120 lines | Sanitized end-of-session host, Git parity, hazard scan, socket, and `systemctl --user` runtime snapshot saved by `/make-syncpoint` |
+| `.syncpoint/artifacts/orchestrate_v240.py` | 449 lines | Archived Antigravity `run_workflow` script used to orchestrate the `v2.4.0` upfront-target, auto-minimize, and tray workflow release |
+| `.syncpoint/history/SYNCPOINT-20261204-005828.md` | 91 lines | Archived prior `SYNCPOINT.md` snapshot preserved during `/make-syncpoint` rotation |
+| `.syncpoint/runtime-snapshot.txt` | 123 lines | Sanitized end-of-session host, Git parity, hazard scan, socket, and `systemctl --user` runtime snapshot saved by `/make-syncpoint` |
 | `GEMINI.md` | 35 lines | Project-scoped Antigravity rule instructing post-change version sync, full verification, commit, tag, push, and GitHub Release checks |
-| `README.md` | 37 lines | End-user project documentation, feature summary, GUI installation steps (`screenrec_2.3.1_amd64.deb`), and local test commands |
+| `README.md` | 37 lines | End-user project documentation, feature summary, GUI installation steps (`screenrec_2.4.1_amd64.deb`), and local test commands |
 | `SPEC.md` | Authoritative spec | 13-section code-verified repository specification synchronized via `/update-spec` |
-| `SYNCPOINT.md` | 91 lines | End-of-session continuity handoff, cold-boot restoration checklist, and ordered next steps persisted by `/make-syncpoint` |
+| `SYNCPOINT.md` | 86 lines | End-of-session continuity handoff, cold-boot restoration checklist, and ordered next steps persisted by `/make-syncpoint` |
+| `crq-20261203-2344-upfront-target-minimize-tray.md` | 48 lines | Feature change request specification driving the upfront Card 1 source picker, minimize-on-record, and tray/restore workflow |
 | `index.html` | 28 lines | HTML5 SPA shell loading Google Fonts (`Plus Jakarta Sans`, `JetBrains Mono`) and mounting `/src/main.tsx` |
 | `metadata.json` | 7 lines | Application metadata manifest requesting `"microphone"` frame permission |
-| `package.json` | 33 lines | NPM manifest (`screenrec` v`2.3.1`), npm scripts (`dev`, `build`, `start`, `lint`, `test`, `build:deb`), and runtime/dev dependencies |
+| `package.json` | 33 lines | NPM manifest (`screenrec` v`2.4.1`), npm scripts (`dev`, `build`, `start`, `lint`, `test`, `build:deb`), and runtime/dev dependencies |
 | `package-lock.json` | 3996 lines | npm v3 lockfile pinning exact dependency tree |
+| `syncpoint-20261204_0058.md` | 18 lines | Next-day cold-boot resume prompt written alongside `SYNCPOINT.md` |
 | `tsconfig.json` | 23 lines | Strict ES2022 TypeScript configuration covering `src`, `server.ts`, `tests` with `@/*` path alias |
 | `vite.config.ts` | 27 lines | Vite 6 config injecting `__APP_VERSION__` from `package.json`, Tailwind plugin, relative `./` base, `0.0.0.0:3000` dev server |
 | `native/Makefile` | 35 lines | Compiles `native/bin/screenrec` and `native/bin/test_native_core`, strips and `chmod 755`s binary, runs C unit + Xvfb GUI self-test |
-| `native/bin/screenrec` | 120,976 bytes | Tracked prebuilt stripped ELF 64-bit LSB PIE native GTK3 C11 executable (`0755`) |
-| `native/src/core.h` | 149 lines | C11 shared constants, enums, structs, and 18 core API function prototypes (adding `sr_format_bytes` and `sr_capture_source_label`) |
-| `native/src/core.c` | 1080 lines | Display server/OS bootstrap, root privilege drop, Pulse/PipeWire probing, X11 `_NET_CLIENT_LIST` window scan, FFmpeg argv builders, region parsing/normalization, `sr_format_bytes`, `sr_capture_source_label`, `shortcuts.conf` I/O, GStreamer preflight |
-| `native/src/wayland_portal.h` | 31 lines | `SrWaylandPortalStream` struct and portal open/close prototypes |
-| `native/src/wayland_portal.c` | 471 lines | GIO D-Bus client implementing `org.freedesktop.portal.ScreenCast` (`CreateSession`, `SelectSources`, `Start`, `OpenPipeWireRemote`) |
-| `native/src/main.c` | 3370 lines | GTK3 window, custom Cairo HeaderBar controls, `GtkRevealer` display details, 3-step `workflow_step_label`, `APP_STATE_COUNTDOWN` `3s` timer, Wayland `window_hint_label`, conditional `mic_combo`/`btn_pause` visibility, X11/Wayland capture, Cairo drag selector, `pacat` keepalive, non-blocking stderr reader, 4.0s watchdog, `Save MP4 As` / `Discard` recovery bar + `Play Video` launcher, and expanded `--gui-self-test` harness |
-| `native/tests/test_native_core.c` | 755 lines | C11 unit test binary testing display detection, region clamping/parsing, FFmpeg argv builders, audio probing, GStreamer preflight, shortcuts persistence, `sr_format_duration`, `sr_format_bytes`, and `sr_capture_source_label` |
+| `native/bin/screenrec` | 162,008 bytes | Tracked prebuilt stripped ELF 64-bit LSB PIE native GTK3 C11 executable (`0755`) |
+| `native/src/core.h` | 177 lines | C11 shared constants (`SCREENREC_VERSION "2.4.1"`), enums, `SrMonitorEntry`, structs, and 21 core API prototypes (adding `sr_parse_xwininfo_output`, `sr_format_source_ready_summary`, `sr_format_tray_tooltip`) |
+| `native/src/core.c` | 1216 lines | Display server/OS bootstrap, root privilege drop, Pulse/PipeWire probing, X11 `_NET_CLIENT_LIST` window scan, `sr_parse_xwininfo_output`, `sr_format_source_ready_summary`, `sr_format_tray_tooltip`, FFmpeg argv builders, region parsing/normalization, formatters, `shortcuts.conf` I/O, GStreamer preflight |
+| `native/src/wayland_portal.h` | 34 lines | `SrWaylandPortalStream` struct (including `stream_width`, `stream_height`, `stream_source_type`) and portal open/close prototypes |
+| `native/src/wayland_portal.c` | 493 lines | GIO D-Bus client implementing `org.freedesktop.portal.ScreenCast` (`CreateSession`, `SelectSources`, `Start`, `OpenPipeWireRemote`) and `Session.Close` |
+| `native/src/main.c` | 5078 lines | GTK3 window, custom Cairo HeaderBar controls, `GtkRevealer` display details, Card 1 upfront X11/Wayland source acquisition & `btn_change_source`, 3-layer recording tray (`GtkStatusIcon`, D-Bus `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu`, floating `tray_bar_window`), `gtk_window_iconify`/`deiconify` lifecycle, X11/Wayland capture, Cairo drag selector, `pacat` keepalive, watchdog, save recovery, and `--gui-self-test` harness |
+| `native/tests/test_native_core.c` | 930 lines | C11 unit test binary testing display detection, region clamping/parsing, FFmpeg argv builders, audio probing, GStreamer preflight, shortcuts/formatters, and upfront source summary + Xwininfo + tray tooltip helpers |
+| `native/tests/test_wayland_portal.c` | 584 lines | Standalone D-Bus mock portal, mock `StatusNotifierWatcher`, `/proc/self/fd` inode-verified portal open/reuse/close/cancel suite, no-D-Bus error test, and X11 window + `xwininfo` probe harness |
 | `public/assets/aistudio/image_5c8e4152.png` | 31,629 bytes | Static 1050×852 RGBA PNG screenshot asset served under `public/` |
 | `scripts/build-deb.mjs` | 459 lines | Builds native binary if stale, stages Freedesktop `.desktop`, AppStream XML, SVG/PNG icons, `DEBIAN/control`/`postinst`/`md5sums`, and invokes `dpkg-deb` |
 | `server.ts` | 42 lines | Executable server entrypoint attaching Vite middleware or static `dist/` SPA handler to `createApiApp()` on `0.0.0.0:PORT` |
 | `src/main.tsx` | 10 lines | React 19 `StrictMode` root mount |
 | `src/index.css` | 23 lines | Tailwind CSS v4 import and typography CSS custom properties |
 | `src/types.ts` | 90 lines | Shared UI/API contracts (`ActiveView`, `SystemInfo`, `RecordedClip`, `DebPackageInfo`, `DesktopBridge`) |
-| `src/version.ts` | 18 lines | Version synchronization (`__APP_VERSION__` / `FALLBACK_APP_VERSION = '2.3.1'`), GitHub repo constant, tag & release URL helpers |
-| `src/App.tsx` | 375 lines | Top-level SPA container managing navigation, `/api/system-info` probe, `localStorage` shortcuts, global hotkeys, `'countdown'` global banner support, off-tab `clip-ready-banner`, and clip session list |
+| `src/version.ts` | 18 lines | Version synchronization (`__APP_VERSION__` / `FALLBACK_APP_VERSION = '2.4.1'`), GitHub repo constant, tag & release URL helpers |
+| `src/App.tsx` | 385 lines | Top-level SPA container managing navigation, `/api/system-info` probe, `localStorage` shortcuts, global hotkeys, `global-recording-banner` + `global-banner-restore-btn`, off-tab `clip-ready-banner`, and clip session list |
+| `src/hooks/useDisplaySourceSession.ts` | 234 lines | React hook acquiring `getDisplayMedia` upfront on Card 1 target click, guarding superseded async requests via sequence tokens, stopping superseded tracks, and handing off streams without stopping tracks on Start |
+| `src/hooks/useRecordingTrayPip.ts` | 187 lines | React hook managing `window.documentPictureInPicture` (`360x118`) mini-tray controls (`Pause`, `Stop & Save MP4`, `Restore Studio`) and live sync updates |
 | `src/components/TopBar.tsx` | 104 lines | Sticky 3-zone header bar with version release pill, desktop navigation tabs, and `.deb` download / studio button |
-| `src/components/RecorderStudio.tsx` | 1538 lines | Main browser recording studio: compact environment strip, 3-step `workflow-stepper` & `workflow-guidance-banner`, source selector, rule-of-thirds area stage with `Center 75%` & `Full Frame` presets + uncropped-start guard, `0s`/`3s` cancellable countdown, mic/cursor toggles, `MediaRecorder` capture, synthetic preview, MP4 upload/preview, `post-record-actions`, and collapsible backend CLI inspector |
+| `src/components/RecorderStudio.tsx` | 1824 lines | Main browser recording studio: compact environment strip, 3-step `workflow-stepper` & `workflow-guidance-banner`, Card 1 upfront `getDisplayMedia` source picker + `source-ready-banner` + `change-source-btn`, rule-of-thirds area stage over live preview, `0s`/`3s` cancellable countdown, active `minimized-studio-notice` + floating `recording-tray-bar` + Document PiP controls, MP4 preview, and `post-record-actions` |
 | `src/components/RecordingsList.tsx` | 200 lines | Session MP4 library with search filter, `"New Recording"` CTA, direct `"Save MP4"` action, inline `<video>` player, region badge, MP4 download, and Object URL revocation on delete |
 | `src/components/ShortcutsPanel.tsx` | 188 lines | Shortcut enable toggle, capture-phase key rebinding modal row controls, duplicate validation, and defaults reset |
 | `src/components/DebianReleasePanel.tsx` | 319 lines | `.deb` release info viewer (`/api/package/deb-info`), multi-distro compatibility table, GUI install guide, and terminal command copy widget |
@@ -212,14 +230,16 @@ ScreenRec/
 | `src/utils/demoStream.ts` | 224 lines | 1280×720 30 fps HTML5 Canvas + 330/440 Hz Web Audio oscillator synthetic stream generator with live cursor visibility toggle |
 | `src/utils/displayServer.ts` | 268 lines | Pure Wayland/X11/headless classification, `/etc/os-release` parser, and CLI pipeline preview string generator |
 | `src/utils/displayServer.test.ts` | 207 lines | 9 unit tests covering display protocol priority, `/etc/os-release` parsing, and capture command generation |
-| `src/utils/recorderConfig.ts` | 359 lines | Region normalization, preset & source scaling math (`computePresetRegionRect`), 3-step workflow guidance (`getRecorderWorkflowGuidance`), `getDisplayMedia` constraints builder, MIME type negotiation, filename/duration/byte formatters |
-| `src/utils/recorderConfig.test.ts` | 372 lines | 8 unit tests covering constraints, formatters, MIME selection, region normalization, source coordinate scaling, area presets, and workflow guidance |
+| `src/utils/recorderConfig.ts` | 374 lines | Region normalization, preset & source scaling math (`computePresetRegionRect`), upfront-aware 3-step workflow guidance (`getRecorderWorkflowGuidance`), `getDisplayMedia` constraints builder, MIME type negotiation, filename/duration/byte formatters |
+| `src/utils/recorderConfig.test.ts` | 441 lines | 8 unit tests covering constraints, formatters, MIME selection, region normalization, source coordinate scaling, area presets, and workflow guidance |
 | `src/utils/shortcuts.ts` | 221 lines | Default shortcut bindings, keyboard event normalization, input suppression logic, conflict checking, `localStorage` JSON serialization, Electron accelerator formatting |
 | `src/utils/shortcuts.test.ts` | 104 lines | 5 unit tests covering shortcut matching, suppression, rebind conflict rejection, JSON recovery, and accelerator formatting |
-| `tests/debian-package.test.ts` | 775 lines | 7 integration tests covering C11 tests + `core.h` `v2.3.1` symbols + `0755` binary mode, POSIX macros, `.deb` structure/GLIBC symbols, Wayland/X11/empty-runtime probes, Xvfb GUI self-test, X11grab & GStreamer pipe E2E MP4 capture, CI workflow checks, and version sync |
+| `tests/debian-package.test.ts` | 775 lines | 7 integration tests covering C11 unit + `core.h` checks + `0755` binary mode, POSIX macros, `.deb` structure/GLIBC symbols, Wayland/X11/empty-runtime probes, Xvfb GUI self-test, X11grab & GStreamer pipe E2E MP4 capture, CI workflow checks, and version sync |
+| `tests/native-workflow.test.ts` | 250 lines | 2 integration tests verifying `test_wayland_portal.c` on isolated D-Bus sessions (portal open/reuse/close/cancel, no-D-Bus error) and real X11 window probe + non-blocking `--gui-self-test` with mock `StatusNotifierWatcher` on Xvfb |
 | `tests/server-and-mp4.test.ts` | 330 lines | 7 backend unit/HTTP integration tests for probing, health/system-info endpoints, WebM-to-MP4 conversion, silent/odd scaling, crop clamping, and `400` validation |
-| `tests/web-ui.test.ts` | 361 lines | 5 UI & E2E tests covering React SSR contract markup across all 34 `data-testid` selectors, `dist/` bundle hooks, and reversed-drag region -> `/api/convert-mp4` crop accuracy |
-| `tests/workflow-e2e.test.ts` | 393 lines | 5 UI & E2E tests verifying compact environment strip progressive disclosure, 3-step stepper/countdown defaults, `RecordingsList` empty/populated handoff, Q1-Q4 clutter removal + area guard, and `Center 75%` / `Full Frame` FFmpeg cropped MP4 E2E |
+| `tests/web-ui.test.ts` | 371 lines | 5 UI & E2E tests covering React SSR contract markup across all `data-testid` selectors, `dist/` bundle hooks, and reversed-drag region crop accuracy via `/api/convert-mp4` |
+| `tests/web-workflow-runtime.test.ts` | 1161 lines | 4 runtime React DOM tests covering `useDisplaySourceSession`, `useRecordingTrayPip`, interactive `RecorderStudio` Card 1 upfront selection / tray minimize / pause / restore / stop workflows, `3s` countdown, and `App` global banner restore |
+| `tests/workflow-e2e.test.ts` | 456 lines | 6 UI & E2E tests verifying compact environment strip disclosure, 3-step stepper/countdown defaults, `RecordingsList` handoff, Q1-Q4 removal + area guard, `Center 75%`/`Full Frame` FFmpeg MP4 E2E, and upfront source/tray workflow helpers |
 
 ---
 
@@ -273,16 +293,16 @@ flowchart TD
    - Refines `SrDisplayInfo` via `refine_display_with_gdk`, probes audio devices via `sr_probe_audio_devices`, parses `--test-region` or `SCREENREC_TEST_REGION` if provided, loads `~/.config/screenrec/shortcuts.conf` via `sr_shortcuts_load`, and builds all widgets in `build_gtk_ui`.
    - On X11 GDK displays (`GDK_IS_X11_DISPLAY`), installs `register_x11_global_hotkeys` (`XGrabKey`) and root event filter `x11_root_event_filter`.
    - Enters `gtk_main()` (or `run_gui_self_test` if `--gui-self-test` was supplied).
-3. **Recording Concurrency Model (`native/src/main.c:1247,1393,1483`)**:
-   - Single GLib main loop (`gtk_main()`) drives UI events, optional `g_timeout_add_seconds(1, on_countdown_tick, app)` pre-record countdown ticks (`countdown_seconds == 3`), `launch_recording_pipeline()`, `g_timeout_add_seconds(1, on_recording_tick, app)` recording timer ticks, non-blocking `g_unix_fd_add` stderr watches (`gst_stderr_watch_id`, `ff_stderr_watch_id`), child exit watches (`g_child_watch_add`), and the `g_timeout_add(800, on_finalize_watchdog_tick, app)` finalize escalation timer.
-   - Child processes run OS-natively:
-     - **Wayland**: Synchronous D-Bus portal handshake (nested `GMainLoop` during Start) -> spawns `pacat` (if `system_audio` monitor active) -> spawns `gst-launch-1.0` inheriting non-`FD_CLOEXEC` PipeWire FD -> spawns `ffmpeg` reading `gst-launch-1.0` `stdout` on `pipe:0` (`stdin`).
-     - **X11**: Optional interactive `open_region_selection_overlay` (nested `GMainLoop`) or `_NET_CLIENT_LIST`/`xwininfo` window target resolution -> spawns `pacat` (if `system_audio` monitor active) -> spawns `ffmpeg` capturing `-f x11grab` directly.
-4. **Countdown Cancel, Pause, Stop & Graceful Shutdown (`native/src/main.c:1047-1209,1470-1660,3356-3369`)**:
-   - Clicking Cancel or pressing `F9` during `APP_STATE_COUNTDOWN` invokes `cancel_countdown(app, true)` to abort cleanly back to `APP_STATE_IDLE` before spawning capture subprocesses.
-   - Pause/Resume signals `SIGSTOP`/`SIGCONT` directly to `gst_pid` and `ffmpeg_pid`.
-   - Stop sends `SIGCONT` if paused, switches to `APP_STATE_FINALIZING`, starts the 800 ms watchdog, and signals EOS (`SIGINT` to `gst-launch-1.0 -e` on Wayland, `"q\n"` over `ffmpeg_stdin_fd` on X11).
-   - Main window destruction quits `gtk_main()`, cancels countdown and finalize watchdog, removes stderr watches, sends `SIGTERM` to live `ffmpeg_pid`/`gst_pid`, kills `audio_keepalive_pid`, closes any open portal session, unlinks any unsaved `temp_mp4_path`, and closes stderr descriptors.
+3. **Recording, Upfront Acquisition, Auto-Minimize & Tray Concurrency (`native/src/main.c`)**:
+   - Single GLib main loop (`gtk_main()`) drives UI events, idle-deferred Card 1 source acquisition (`schedule_upfront_source_acquire` -> `on_idle_acquire_source`, guarded against `--gui-self-test` modal blocks by `in_self_test` and `suppress_auto_picker`), optional `g_timeout_add_seconds(1, on_countdown_tick, app)` (`countdown_seconds == 3`), `launch_recording_pipeline()`, `minimize_main_window_for_recording` (`gtk_window_iconify` after pumping pending GTK events + activating 3-layer tray state), `g_timeout_add_seconds(1, on_recording_tick, app)`, non-blocking `g_unix_fd_add` stderr watches (`gst_stderr_watch_id`, `ff_stderr_watch_id`), child exit watches (`g_child_watch_add`), and `g_timeout_add(800, on_finalize_watchdog_tick, app)`.
+   - Child processes execute without duplicate target prompts when Card 1 already cached a source:
+     - **Wayland**: Card 1 click runs D-Bus `ScreenCast` upfront (`active_portal`) and caches `pipewire_fd`, `node_id`, and `session_handle` (closing any superseded portal session cleanly via `sr_wayland_portal_close_screencast`); `Start Recording` immediately reuses `active_portal` without re-opening the portal picker -> spawns `pacat` (if `system_audio` monitor active) -> spawns `gst-launch-1.0` inheriting non-`FD_CLOEXEC` PipeWire FD -> spawns `ffmpeg` reading `gst-launch-1.0` `stdout` on `pipe:0` (`stdin`).
+     - **X11**: Card 1 click resolves monitors (`refresh_x11_monitors` + multi-monitor dialog), window target (`picked_x11_window` via combo or upfront `xwininfo`), or region (`open_region_selection_overlay`); `Start Recording` launches `pacat` (if active) and `ffmpeg -f x11grab` immediately and iconifies the main window (`gtk_window_iconify`) while exposing `GtkStatusIcon`, D-Bus `StatusNotifierItem`, and floating `tray_bar_window` controls.
+4. **Countdown Cancel, Pause, Tray Stop, Restore & Graceful Shutdown (`native/src/main.c`)**:
+   - Clicking Cancel or pressing `F9` during `APP_STATE_COUNTDOWN` invokes `cancel_countdown(app, true)` back to `APP_STATE_IDLE` before spawning capture subprocesses.
+   - Pause/Resume (from window button, `F10`, or tray) signals `SIGSTOP`/`SIGCONT` directly to `gst_pid` and `ffmpeg_pid` and updates tray icons, SNI `NewStatus`, and `tray_bar_window` labels.
+   - Clicking tray `Stop & Save MP4` (`on_tray_stop_clicked`) calls `restore_main_window` (`gtk_window_deiconify` + `gtk_window_present` + hides `tray_bar_window`) before stopping; Stop sends `SIGCONT` if paused, switches to `APP_STATE_FINALIZING`, starts the 800 ms watchdog, and signals EOS (`SIGINT` to `gst-launch-1.0 -e` on Wayland, `"q\n"` over `ffmpeg_stdin_fd` on X11) so `GtkFileChooserNative` opens cleanly in the restored window.
+   - Main window destruction quits `gtk_main()`, cancels pending upfront idle acquisition, countdown, and finalize watchdog, tears down `cleanup_sni_dbus_service` / `tray_bar_window`, removes stderr watches, sends `SIGTERM` to live `ffmpeg_pid`/`gst_pid`, kills `audio_keepalive_pid`, closes any open portal session, unlinks any unsaved `temp_mp4_path`, and closes stderr descriptors.
 
 ### Wayland ScreenCast & Finalize Sequence
 
@@ -290,27 +310,25 @@ flowchart TD
 sequenceDiagram
     participant UI as "GTK3 Main Loop (main.c)"
     participant Portal as "xdg-desktop-portal (ScreenCast)"
+    participant Tray as "3-Layer Tray (GtkStatusIcon / SNI / TrayBar)"
     participant Keepalive as "pacat (/dev/zero)"
     participant Gst as "gst-launch-1.0 (-e pipewiresrc)"
     participant Ff as "ffmpeg (matroska pipe:0)"
 
-    UI->>Portal: "1. CreateSession (10s DBus / 15s Signal)"
-    Portal-->>UI: "Response 0 + session_handle"
-    UI->>Portal: "2. SelectSources (types=1|2, cursor_mode=1|2)"
-    Portal-->>UI: "Response 0"
-    UI->>Portal: "3. Start (90s OS picker timeout)"
-    Portal-->>UI: "Response 0 + PipeWire node_id"
-    UI->>Portal: "4. OpenPipeWireRemote"
-    Portal-->>UI: "pipewire_fd (unix FD)"
+    UI->>Portal: "Card 1 Click: CreateSession -> SelectSources -> Start -> OpenPipeWireRemote"
+    Portal-->>UI: "Cached SrWaylandPortalStream (pipewire_fd + node_id + session_handle)"
+
+    Note over UI,Portal: "User clicks Start Recording (zero duplicate picker; gtk_window_iconify)"
 
     opt system_audio monitor active
         UI->>Keepalive: "Spawn pacat silent playback on sink"
     end
-    UI->>Gst: "Spawn with pipewire_fd -> stdout Matroska I420"
+    UI->>Gst: "Spawn with cached pipewire_fd -> stdout Matroska I420"
     UI->>Ff: "Spawn reading pipe:0 + pulse inputs + -shortest -> temp MP4"
+    UI->>Tray: "Show active tray icon + SNI D-Bus menu + tray_bar_window"
 
-    Note over UI,Ff: "Recording Active (APP_STATE_RECORDING)"
-
+    Tray->>UI: "Stop & Save MP4 clicked (or Restore Window)"
+    UI->>UI: "gtk_window_deiconify + gtk_window_present"
     UI->>Gst: "SIGINT (EOS flush) + Start 800ms Watchdog"
     Gst-->>UI: "on_gst_child_exited + Schedule 450ms Nudge"
     Gst->>Ff: "Close stdout pipe EOF"
@@ -325,29 +343,33 @@ sequenceDiagram
 stateDiagram-v2
     state "Native GTK3 (AppRecordingState)" as Native {
         [*] --> APP_STATE_IDLE
+        APP_STATE_IDLE --> APP_STATE_IDLE: "Card 1 click (upfront picker / portal cache)"
         APP_STATE_IDLE --> APP_STATE_COUNTDOWN: "Start with 3s delay"
-        APP_STATE_IDLE --> APP_STATE_RECORDING: "Instant Start (0s) + ffmpeg"
+        APP_STATE_IDLE --> APP_STATE_RECORDING: "Instant Start (0s) + iconify + tray"
         APP_STATE_COUNTDOWN --> APP_STATE_IDLE: "Cancel / F9"
-        APP_STATE_COUNTDOWN --> APP_STATE_RECORDING: "Countdown reaches 0s"
-        APP_STATE_RECORDING --> APP_STATE_PAUSED: "F10 / Pause (SIGSTOP)"
-        APP_STATE_PAUSED --> APP_STATE_RECORDING: "F10 / Resume (SIGCONT)"
-        APP_STATE_RECORDING --> APP_STATE_FINALIZING: "F9 / Stop (SIGINT or q)"
-        APP_STATE_PAUSED --> APP_STATE_FINALIZING: "F9 / Stop (SIGCONT + EOS)"
+        APP_STATE_COUNTDOWN --> APP_STATE_RECORDING: "Countdown reaches 0s + iconify + tray"
+        APP_STATE_RECORDING --> APP_STATE_PAUSED: "F10 / Pause / Tray Pause (SIGSTOP)"
+        APP_STATE_PAUSED --> APP_STATE_RECORDING: "F10 / Resume / Tray Resume (SIGCONT)"
+        APP_STATE_RECORDING --> APP_STATE_FINALIZING: "F9 / Stop / Tray Stop + deiconify"
+        APP_STATE_PAUSED --> APP_STATE_FINALIZING: "F9 / Stop / Tray Stop + deiconify"
         APP_STATE_FINALIZING --> APP_STATE_IDLE: "Child exited or 4.0s watchdog"
     }
 
     state "Web Companion (StudioState)" as Web {
         [*] --> idle
-        idle --> requesting: "Start Display Capture or Test Screen"
+        idle --> idle: "Card 1 click (upfront getDisplayMedia via useDisplaySourceSession)"
+        idle --> requesting: "Start without cached stream"
         requesting --> idle: "getDisplayMedia denied / error"
+        idle --> countdown: "3s delay with cached stream"
+        idle --> recording: "0s Instant Start with cached stream (minimize to tray)"
         requesting --> countdown: "3s delay selected"
-        requesting --> recording: "Instant (0s) default"
+        requesting --> recording: "Instant (0s) default + minimize to tray"
         countdown --> idle: "Cancel / F9 / track ended"
-        countdown --> recording: "Countdown reaches 0s"
-        recording --> paused: "Pause (F10)"
-        paused --> recording: "Resume (F10)"
-        recording --> converting: "Stop (F9) or vTrack.onended"
-        paused --> converting: "Stop (F9)"
+        countdown --> recording: "Countdown reaches 0s + minimize to tray"
+        recording --> paused: "Pause (F10 or Tray)"
+        paused --> recording: "Resume (F10 or Tray)"
+        recording --> converting: "Stop (F9 or Tray) + restore view"
+        paused --> converting: "Stop (F9 or Tray) + restore view"
         converting --> completed: "POST /api/convert-mp4 200 OK"
         converting --> idle: "Convert HTTP error / timeout"
         completed --> idle: "Record Again"
@@ -359,7 +381,7 @@ stateDiagram-v2
 
 1. `startServer()` calls `createApiApp()`, which synchronously evaluates `probeLinuxEnvironment()` into `startupProbe` and mounts the 5 `/api/*` routes.
 2. `server.ts` invokes `probeLinuxEnvironment()` a second time solely for startup stdout logging, then mounts Vite middleware (`NODE_ENV !== 'production'`) or `express.static('dist')` + HTML fallback (`NODE_ENV === 'production'`), and listens on `0.0.0.0:PORT` (`3000` default). No `SIGINT` or `SIGTERM` shutdown handlers are registered.
-3. In the browser, `App.tsx` loads shortcuts from `localStorage['screenrec.shortcuts.v1']`, queries `GET /api/system-info` whenever `simulationMode` changes, keeps `<RecorderStudio>` permanently mounted in the DOM (toggling CSS `block`/`hidden` so active `MediaRecorder` captures and countdown timers continue uninterrupted across tab navigation), surfaces `global-recording-banner` during `'countdown' | 'recording' | 'paused' | 'converting'` and `clip-ready-banner` when a clip completes off-tab, cleans up pending countdown streams (`pendingStreamRef` / `pendingDemoHandleRef`) on cancel or unmount, and manages session-only `RecordedClip[]` Object URLs.
+3. In the browser, `App.tsx` loads shortcuts from `localStorage['screenrec.shortcuts.v1']`, queries `GET /api/system-info` whenever `simulationMode` changes, keeps `<RecorderStudio>` permanently mounted in the DOM (toggling CSS `block`/`hidden` so active `MediaRecorder` captures, `useDisplaySourceSession` prepared streams, and countdown timers continue uninterrupted across tab navigation), surfaces `global-recording-banner` with `"Return to Recorder"` (`global-banner-restore-btn`) during `'countdown' | 'recording' | 'paused' | 'converting'` and `clip-ready-banner` when a clip completes off-tab, cleans up pending countdown streams (`pendingStreamRef` / `pendingDemoHandleRef`) and prepared streams on cancel or unmount, and manages session-only `RecordedClip[]` Object URLs.
 
 ---
 
@@ -378,7 +400,7 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
    - JSON object mapping `ShortcutActionId` (`toggleRecord`, `togglePause`, `toggleDemoRecord`, `toggleSystemAudio`, `toggleMic`, `toggleCursor`) to trimmed key combo strings.
    - Parsed by `parseStoredShortcuts()`: duplicate combos (case-insensitive) or invalid JSON revert individual conflicting actions or the whole map back to `DEFAULT_SHORTCUTS`.
 3. **Temporary Recording & Transcode Artifacts**:
-   - Native active capture file: `${g_get_tmp_dir()}/screenrec-active-${getpid()}.mp4` (moved on Save via `rename()` or 64 KB chunked copy + `unlink()`; if the user cancels `GtkFileChooserNative`, the temp MP4 is safely retained on disk with `has_unsaved_recording = true` for `Save MP4 As...` or explicit `Discard`, and unlinked automatically when starting a new recording or exiting the main window).
+   - Native active capture file: `${g_get_tmp_dir()}/screenrec-active-${getpid()}.mp4` (moved on Save via `rename()` or 64 KB chunked copy + `unlink()`; if the user cancels `GtkFileChooserNative`, the temp MP4 is safely retained on disk with `has_unsaved_recording = true` for `Save MP4 As` or explicit `Discard`, and unlinked automatically when starting a new recording or exiting the main window).
    - Server `/api/convert-mp4` workspace: isolated `fs.mkdtemp(os.tmpdir() + '/screenrec-mp4-')` holding `recording.input` and `recording.mp4`, unconditionally removed in `finally`.
 4. **In-Memory Server Caches & Browser Clip State**:
    - `startupProbe` (`createApp.ts`): computed once at `createApiApp()` construction for `GET /api/health`.
@@ -399,18 +421,23 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
   - `SrAudioDevices`: `{ bool pulse_available; bool has_sink_monitor; bool has_mic_source; char default_sink_monitor[192]; char default_mic_source[192]; char audio_server_label[96]; char mic_sources[16][192]; char mic_labels[16][192]; int mic_count; }`
   - `SrCaptureConfig`: `{ SrCaptureSource source; bool system_audio; bool mic_audio; bool include_cursor; const char *sink_monitor; const char *mic_source; const char *x11_display; int capture_x; int capture_y; int capture_width; int capture_height; const char *output_mp4_path; }`
   - `SrShortcutConfig`: `{ char toggle_record[32]; char toggle_pause[32]; char toggle_sys_audio[32]; char toggle_mic[32]; char toggle_cursor[32]; }`
-  - `SrWaylandPortalStream`: `{ int pipewire_fd; uint32_t node_id; char session_handle[256]; char error_message[256]; }`
+  - `SrMonitorEntry`: `{ int index; int x; int y; int width; int height; char name[96]; }`
+  - `SrWaylandPortalStream`: `{ int pipewire_fd; uint32_t node_id; char session_handle[256]; char error_message[256]; int stream_width; int stream_height; uint32_t stream_source_type; }`
   - `PortalCallWaiter` (`wayland_portal.c`): `{ GMainLoop *loop; uint32_t response_code; GVariant *results; bool completed; }`
   - `ArgvBuilder` (`core.c`): `{ char **items; size_t count; size_t cap; }`
-  - `ScreenRecApp` (`main.c`): aggregates `display_info`, `audio_info`, `shortcuts`, `shortcuts_path[512]`, `state`, `source`, `system_audio`, `mic_audio`, `include_cursor`, countdown & unsaved-recovery fields (`countdown_seconds`, `countdown_remaining`, `countdown_source_id`, `has_unsaved_recording`, `unsaved_mp4_bytes`, `unsaved_duration_seconds`), `selected_region`, `cli_test_region`, `windows[64]`, `window_count`, `filtered_indices[64]`, `filtered_count`, process IDs (`ffmpeg_pid`, `gst_pid`, `audio_keepalive_pid`), file descriptors (`ffmpeg_stdin_fd`, `ff_stderr_fd`, `gst_stderr_fd`), GLib source IDs (`ff_stderr_watch_id`, `ff_watch_id`, `gst_stderr_watch_id`, `gst_watch_id`, `finalize_watchdog_id`, `finalize_nudge_id`, `timer_source_id`), `finalize_ticks`, `active_portal`, `last_capture_error[512]`, `elapsed_seconds`, `temp_mp4_path[512]`, `last_saved_mp4_path[512]`, all GTK widget handles (including `display_detail_revealer`, `btn_display_details`, `workflow_step_label`, `window_hint_label`, `chk_countdown`, `btn_save_again`, `btn_discard_temp`, `btn_play_saved`, `btn_open_folder`), `is_maximized`, and optional X11 hotkey fields (`x11_keycode_record`, `x11_mods_record`, `x11_keycode_pause`, `x11_mods_pause`).
+  - `ScreenRecApp` (`main.c`): aggregates `display_info`, `audio_info`, `shortcuts`, `shortcuts_path[512]`, `state`, `source`, `system_audio`, `mic_audio`, `include_cursor`, countdown & unsaved-recovery fields (`countdown_seconds`, `countdown_remaining`, `countdown_source_id`, `has_unsaved_recording`, `unsaved_mp4_bytes`, `unsaved_duration_seconds`), `selected_region`, `cli_test_region`, `windows[64]`, `window_count`, `filtered_indices[64]`, `filtered_count`, process IDs (`ffmpeg_pid`, `gst_pid`, `audio_keepalive_pid`), file descriptors (`ffmpeg_stdin_fd`, `ff_stderr_fd`, `gst_stderr_fd`), GLib source IDs (`ff_stderr_watch_id`, `ff_watch_id`, `gst_stderr_watch_id`, `gst_watch_id`, `finalize_watchdog_id`, `finalize_nudge_id`, `timer_source_id`), `finalize_ticks`, `active_portal`, `last_capture_error[512]`, `elapsed_seconds`, `temp_mp4_path[512]`, `last_saved_mp4_path[512]`, all GTK widget handles (including `display_detail_revealer`, `btn_display_details`, `workflow_step_label`, `window_hint_label`, `chk_countdown`, `btn_save_again`, `btn_discard_temp`, `btn_play_saved`, `btn_open_folder`), `is_maximized`, upfront source & X11 cache fields (`in_self_test`, `suppress_auto_picker`, `acquiring_source`, `pending_acquire_idle_id`, `source_ready`, `active_portal_source`, `acquired_source_summary[256]`, `x11_monitors[16]`, `x11_monitor_count`, `selected_monitor_index`, `selected_monitor_rect`, `picked_x11_window`, `has_picked_x11_window`), minimize/restore & 3-layer tray fields (`is_iconified`, `minimized_for_recording`, `tray_recording_active`, `source_status_box`, `source_status_label`, `btn_change_source`, Layer 1 `GtkStatusIcon *tray_status_icon` + popup menu items, Layer 2 `sni_bus` + `sni_cancellable` + `sni_owner_id` + `sni_watcher_watch_id` + `sni_item_reg_id` + `sni_menu_reg_id` + `sni_menu_revision` + `sni_watcher_present`, Layer 3 `tray_bar_window` + `tray_bar_status_label` + `tray_bar_timer_label` + `btn_tray_pause` + `btn_tray_stop` + `btn_tray_restore`), and optional X11 hotkey fields (`x11_keycode_record`, `x11_mods_record`, `x11_keycode_pause`, `x11_mods_pause`).
   - `RegionOverlayCtx` (`main.c`): `{ GtkWidget *win; GtkWidget *drawing; GMainLoop *loop; GdkPixbuf *snapshot; int mon_x; int mon_y; int mon_w; int mon_h; int scale; bool dragging; bool finished; bool canceled; int start_x; int start_y; int cur_x; int cur_y; char hint_msg[128]; SrRegionRect result; }`
 
-### TypeScript Data Models & Interfaces (`src/types.ts`, `src/server/*.ts`, `src/utils/*.ts`)
+### TypeScript Data Models & Interfaces (`src/types.ts`, `src/hooks/*.ts`, `src/server/*.ts`, `src/utils/*.ts`)
 
-- **UI / Navigation & Clips (`src/types.ts`, `src/components/RecorderStudio.tsx`)**:
+- **UI / Navigation & Clips (`src/types.ts`, `src/components/RecorderStudio.tsx`, `src/hooks/*.ts`)**:
   - `ActiveView`: `'recorder' | 'recordings' | 'shortcuts' | 'debian'`
   - `StudioState` (`RecorderStudio.tsx`): `'idle' | 'requesting' | 'countdown' | 'recording' | 'paused' | 'converting' | 'completed'`
   - `RecorderStudioProps` (`RecorderStudio.tsx`): adds optional `recordingsCount?: number` and `onOpenRecordings?: () => void` to existing props (`ref?`, `systemInfo`, `systemLoading`, `simulationMode`, `shortcuts`, `onChangeSimulationMode`, `onClipSaved`, `onStateChange?`) so existing callers/SSR harnesses remain compatible.
+  - `DisplaySourceSessionState` (`useDisplaySourceSession.ts`): `{ preparedSourceType: CaptureSourceType | null; preparedSourceLabel: string | null; isRequestingSource: boolean; hasLivePreparedStream: boolean }`
+  - `UseDisplaySourceSessionReturn` (`useDisplaySourceSession.ts`): `{ preparedSourceType: CaptureSourceType | null; preparedSourceLabel: string | null; isRequestingSource: boolean; hasLivePreparedStream: boolean; preparedStreamRef: React.RefObject<MediaStream | null>; acquireSource(opts); consumePreparedStream(expectedSourceType); clearPreparedSource() }`
+  - `UseRecordingTrayPipOptions` (`useRecordingTrayPip.ts`): `{ active: boolean; paused: boolean; elapsedSeconds: number; sourceLabel: string; onTogglePause: () => void; onStopAndRestore: () => void; onRestoreStudio: () => void }`
+  - `UseRecordingTrayPipReturn` (`useRecordingTrayPip.ts`): `{ isPipOpen: boolean; isPipSupported: boolean; openPipTray: () => Promise<boolean>; closePipTray: () => void }`
   - `RecordedClip`: `{ id: string; filename: string; url: string; sizeBytes: number; durationSeconds: number; createdAt: string; sourceType: CaptureSourceType; region?: RegionRect; systemAudio: boolean; micAudio: boolean; includeCursor: boolean; displayProtocol: string }`
   - `SystemInfo` / `SystemInfoPayload` (`systemProbe.ts`): `{ appVersion: string; releaseTag: string; detectedAt: string; isInstalledDesktop?: boolean; os: { prettyName: string; id: string; idLike: string; versionId: string; isDebianBased: boolean; arch: string; kernel: string }; displayServer: DisplayDetectionResult; capabilities: { ffmpegAvailable: boolean; ffmpegVersion: string | null; mp4H264Supported: boolean; aacAudioSupported: boolean; dpkgDebAvailable: boolean; audioServer: string } }`
   - `DebPackageInfo`: `{ fileName: string; version: string; releaseTag: string; releaseUrl: string; arch: string; binaryFormat?: string; sizeBytes: number; sha256: string; installedOnSystem?: boolean; dpkgInfo: string; installCommand: string; dpkgCommand: string }`
@@ -457,50 +484,64 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
 - **`native/bin/screenrec`** (GTK3 ELF desktop executable):
   - `--version` or `-v`: Prints `ScreenRec <SCREENREC_VERSION> (Native GTK3 C11)\n` to `stdout`, exits `0` immediately.
   - `--probe-json`: Bootstraps display environment (`allow_privilege_drop = false`), prints single-line JSON `{version, nativeGtk, distro, protocol, hasXWayland, label, backend, detectedVia, waylandDisplay, x11Display}`, exits `0` without GTK initialization.
-  - `--gui-self-test <out.png>`: Runs automated headless GTK3 GUI & X11grab verification suite covering window control buttons (`Minimize`, `Restore`, `Maximize`, `Close`), resizability, `finalize_watchdog` reap, compact header & `GtkRevealer` toggle, Wayland vs X11 window hints, `Select Area` button labels & `Reset`, `3s` countdown tick & cancel, pause/resume/finalize & unsaved MP4 recovery (`Save MP4 As` / `Discard`), conditional `mic_combo` visibility, non-black `GdkWindow` PNG capture, 4-case `RegionOverlayCtx` synthetic event checks (tiny `<16x16` rejection, reversed drag, `Escape`, right-click), and live X11grab full + region MP4 capture; exits `0` on pass or `1` on failure.
+  - `--gui-self-test <out.png>`: Runs automated headless GTK3 GUI & X11grab verification suite covering window control buttons (`Minimize`, `Restore`, `Maximize`, `Close`), resizability, `finalize_watchdog` reap, compact header & `GtkRevealer` toggle, Wayland vs X11 window hints, `Select Area` button labels & `Reset`, `3s` countdown tick & cancel, pause/resume/finalize & unsaved MP4 recovery (`Save MP4 As` / `Discard`), conditional `mic_combo` visibility, non-black `GdkWindow` PNG capture, 4-case `RegionOverlayCtx` synthetic event checks (tiny `<16x16` rejection, reversed drag, `Escape`, right-click), GTK widget name checks + Card 1 `source_status_box` + Wayland portal cache & minimize/tray/restore lifecycle verification (`Step 4e`), and live X11grab full + region MP4 capture; exits `0` on pass or `1` on failure.
   - `--test-region <spec>`: Accepts `"x,y,w,h"` or `"WxH+X+Y"` (overriding `SCREENREC_TEST_REGION`) to pre-populate region bounds.
   - Unrecognized flags pass through to `gtk_init_check(&argc, &argv)` (`--help`/`-h` is not implemented).
   - Exit codes: `0` on clean exit/probe/pass; `1` on `gtk_init_check` failure or self-test failure.
-- **`native/bin/test_native_core`**: Takes no arguments; runs all 6 C11 unit test suites, prints `[OK] All native C11 core unit tests passed.\n`, exits `0` (or aborts via `assert()`).
+- **`native/bin/test_native_core`**: Takes no arguments; runs all 7 C11 unit test suites, prints `[OK] All native C11 core unit tests passed.\n`, exits `0` (or aborts via `assert()`).
+- **`native/tests/test_wayland_portal`** (compiled by `tests/native-workflow.test.ts` on demand):
+  - `--mock-portal <log_path> [--cancel-start]`: Runs mock `org.freedesktop.portal.ScreenCast` D-Bus service logging calls and optionally canceling `Start`.
+  - `--mock-sni-watcher <log_path>`: Runs mock `org.kde.StatusNotifierWatcher` D-Bus service logging `RegisterStatusNotifierItem` calls.
+  - `--run-tests`: Runs open/reuse/close/cancel portal assertions across `SR_SOURCE_SCREEN`, `SR_SOURCE_WINDOW`, `SR_SOURCE_BROWSER`, and `SR_SOURCE_REGION`, verifying PipeWire FD closure via `/proc/self/fd` inode inspection.
+  - `--run-cancel-test`: Verifies `sr_wayland_portal_open_screencast` cleanly closes session handles and resets state when portal `Start` returns response code `1`.
+  - `--run-no-dbus-test`: Verifies clean error reporting when `DBUS_SESSION_BUS_ADDRESS` is invalid/missing.
+  - `--run-x11-window-probe <display> <win_title>`: Creates a live X11 window on `<display>`, exercises `sr_list_x11_windows`, runs `xwininfo`, and verifies `sr_parse_xwininfo_output`.
+  - Exit code: `0` on pass, `2` on invalid CLI arguments, non-zero abort on assertion failure.
 - **`node scripts/build-deb.mjs`**: Takes no CLI arguments or env vars; builds `native/bin/screenrec` if stale (via `gcc` + `pkg-config`), builds `dist-deb/screenrec_<ver>_amd64.deb`, prints filename, byte size, ELF summary, and SHA-256 checksum.
 - **`package.json` scripts**: `dev` (`tsx server.ts`), `build` (`vite build`), `start` (`node server.ts`), `lint` (`tsc --noEmit`), `test` (`npx --yes tsx --test src/utils/*.test.ts tests/*.test.ts`), `build:deb` (`node scripts/build-deb.mjs`).
 - **`native/Makefile` targets**: `all` (builds stripped `bin/screenrec` mode `0755`), `test` (runs `bin/test_native_core` plus Xvfb `:96` `bin/screenrec --gui-self-test bin/gtk-selftest.png`), `clean` (`rm -rf bin`).
 
 ### Native GTK3 & React UI Hierarchy and Contracts
 
-1. **Native GTK3 Window (`native/src/main.c`)**:
+1. **Native GTK3 Window & Tray Surface (`native/src/main.c`)**:
    - `GtkWindow` (`"ScreenRec"`, default `660x560`, resizable, centered).
-   - `GtkHeaderBar` (`show-close-button = FALSE`): Left `timer_label` (`00:00`) + `lbl_ver` (`v2.3.1`); Right `Shortcuts` button + 4 Cairo-drawn `28x28` window control buttons (`Minimize`, `Restore`, `Maximize`, `Close`).
+   - `GtkHeaderBar` (`show-close-button = FALSE`): Left `timer_label` (`00:00`) + `lbl_ver` (`v2.4.1`); Right `Shortcuts` button + 4 Cairo-drawn `28x28` window control buttons (`Minimize`, `Restore`, `Maximize`, `Close`).
    - Compact Display Strip & Workflow Banner: Top line `"Display: <label>"` + `"Details"` / `"Hide Details"` toggle button expanding a `GtkRevealer` with `"Backend: <backend> · <detected_via>"`, plus `workflow_step_label` (`"Step 1 of 3: Choose target & audio (<SourceLabel>) -> 2. Record -> 3. Save MP4"`, updating dynamically for countdown, recording, paused, finalizing, and unsaved MP4 states).
-   - Card 1 (`1. Capture Target`): `2x2` radio grid (`Entire Screen`, `App Window`, `Browser Tab / Window`, `Select Area`); on X11 shows `window_combo` + `Refresh`, while on Wayland hides the combo box and displays plain-language `window_hint_label`; for `Select Area`, switches `btn_pick_region` between `"Draw Area..."` and `"Redraw Area..."` alongside `region_summary_label` and `Reset`.
+   - Card 1 (`1. Capture Target`): `2x2` radio grid (`sr-btn-src-screen`, `sr-btn-src-window`, `sr-btn-src-browser`, `sr-btn-src-region`) + `source_status_box` (`sr-source-status-box`) displaying `source_status_label` (`sr-source-status-label`) and `btn_change_source` (`sr-btn-change-source`); clicking any target schedules immediate upfront X11/Wayland source selection; on X11 shows `window_combo` + `Refresh` (syncing `on_window_combo_changed` -> `picked_x11_window`) and multi-monitor picker when needed, while on Wayland hides `window_combo`, displays plain-language `window_hint_label`, and caches `SrWaylandPortalStream`; for `Select Area`, switches `btn_pick_region` between `"Draw Area"` and `"Redraw Area"` alongside `region_summary_label` and `Reset`.
    - Card 2 (`2. Audio, Pointer & Delay Options`): Checkboxes for System Audio (`<Alt>s`), Microphone (`<Alt>m`) with conditional `mic_combo` (hidden when Microphone is unchecked), Mouse Cursor (`<Alt>c`), and `chk_countdown` (`"3s Countdown before recording"`, unchecked `0s` default).
-   - Card 3: Primary Red/Stop/Cancel Record button (`"Select Area & Record"` when area unpicked, `"Start Recording Area"` when drawn, `"Start Recording"`, `"Cancel Countdown (Ns)"`, `"Stop & Save MP4"`, `"Encoding MP4..."`), Pause/Resume button (`F10`, hidden when idle/countdown/finalizing and shown only during recording/paused), `status_label`, and dual-mode `saved_box` (`Play Video` + `Open Folder` after saving, or `Save MP4 As...` + `Discard` recovery when Save dialog is canceled).
+   - Card 3: Primary Red/Stop/Cancel Record button (`sr-btn-record`: `"Select Area & Record"` when area unpicked, `"Start Recording Area"` when drawn, `"Start Recording"`, `"Cancel Countdown (Ns)"`, `"Stop & Save MP4"`, `"Encoding MP4"`), Pause/Resume button (`sr-btn-pause`, `F10`, hidden when idle/countdown/finalizing and shown only during recording/paused), `status_label`, and dual-mode `saved_box` (`Play Video` + `Open Folder` after saving, or `Save MP4 As` + `Discard` recovery when Save dialog is canceled).
+   - Active Recording System Tray (3 synchronized layers): X11 `GtkStatusIcon` with popup menu (`Stop & Save MP4`, `Pause Recording`, `Restore ScreenRec Window`), session D-Bus `org.kde.StatusNotifierItem` + `com.canonical.dbusmenu` (`org.kde.StatusNotifierItem-<pid>-1`), and compact always-on-top undecorated `tray_bar_window` (`#sr-tray-bar` with `sr-tray-status-label`, `sr-tray-timer-label`, `sr-tray-btn-pause`, `sr-tray-btn-stop`, `sr-tray-btn-restore`).
    - Modals: Native `GtkDialog` Shortcuts editor (`420x260`, duplicate validation, `Reset Defaults`) and `GtkFileChooserNative` Save MP4 dialog (default `~/Videos`, `*.mp4` filter).
-2. **React Web UI (`src/App.tsx` -> Components) & Complete `data-testid` Contract (34 Selector Definitions)**:
-   - View tabs: `'recorder'` (`RecorderStudio`, always mounted for background recording and countdown), `'recordings'` (`RecordingsList`), `'shortcuts'` (`ShortcutsPanel`), `'debian'` (`DebianReleasePanel`).
+2. **React Web UI (`src/App.tsx` -> Components) & Complete `data-testid` Contract (44 Selector Definitions)**:
+   - View tabs: `'recorder'` (`RecorderStudio`, always mounted for background recording, upfront prepared stream preservation, and countdown), `'recordings'` (`RecordingsList`), `'shortcuts'` (`ShortcutsPanel`), `'debian'` (`DebianReleasePanel`).
 
 | Component | `data-testid` Selector | Element & Behavior |
 |---|---|---|
 | `TopBar.tsx` | `app-version-badge` | Header release version pill linking to GitHub Release URL |
 | `App.tsx` | `global-recording-banner` | Shown above non-recorder tabs when `studioState` is `'countdown'`, `'recording'`, `'paused'`, or `'converting'` |
+| `App.tsx` | `global-banner-restore-btn` | `"Return to Recorder"` button inside `global-recording-banner` switching view back to `'recorder'` |
 | `App.tsx` | `clip-ready-banner` | Non-intrusive notification shown off-tab when a recording finishes (`recentSavedFilename`) with `"View in Recordings"` and `"Dismiss"` |
 | `App.tsx` | `footer-app-version` | Footer `ScreenRec v<ver>` text |
 | `RecorderStudio.tsx` | `detected-display-label` | Auto-detected display server label inside compact environment strip (`!systemLoading`) |
 | `RecorderStudio.tsx` | `workflow-stepper` | 3-step visual progress indicator (`1 Target & Audio`, `2 Recording`, `3 Review & Save`) |
 | `RecorderStudio.tsx` | `workflow-guidance-banner` | Dynamic plain-language headline + next-step hint for current `StudioState` and target |
+| `RecorderStudio.tsx` | `minimized-studio-notice` | Compact banner shown when `isMinimizedForRecording` hides the idle setup cards during active capture |
 | `RecorderStudio.tsx` | `source-monitor-btn` | Source button: Entire Screen (`monitor`) |
 | `RecorderStudio.tsx` | `source-window-btn` | Source button: Window (`window`) |
 | `RecorderStudio.tsx` | `source-browser-btn` | Source button: Browser Tab (`browser`) |
 | `RecorderStudio.tsx` | `source-region-btn` | Source button: Select Area (`region`) |
+| `RecorderStudio.tsx` | `source-ready-banner` | Banner displayed inside Card 1 showing upfront-acquired `getDisplayMedia` status and action |
+| `RecorderStudio.tsx` | `prepared-source-label` | Displays formatted acquired stream track label and dimensions inside `source-ready-banner` |
+| `RecorderStudio.tsx` | `change-source-btn` | Re-prompts `getDisplayMedia` upfront to swap the prepared screen, window, tab, or region source |
 | `RecorderStudio.tsx` | `countdown-0s-btn` | Pre-record delay selector: `Instant (0s)` (default `aria-pressed="true"`) |
 | `RecorderStudio.tsx` | `countdown-3s-btn` | Pre-record delay selector: `3s Countdown` |
-| `RecorderStudio.tsx` | `start-recording-btn` | Primary red CTA starting display capture (with uncropped-area guard when `region` has no box) |
+| `RecorderStudio.tsx` | `start-recording-btn` | Primary red CTA starting display capture immediately from prepared stream (or prompting if missing), with uncropped-area guard when `region` has no box |
 | `RecorderStudio.tsx` | `start-demo-btn` | Secondary `"Try Simulated Test Screen"` button below primary Start CTA |
 | `RecorderStudio.tsx` | `recording-timer` | `MM:SS` / `HH:MM:SS` recording duration readout |
 | `RecorderStudio.tsx` | `mp4-preview-video` | `<video controls>` preview of latest completed MP4 clip |
-| `RecorderStudio.tsx` | `countdown-overlay` | Translucent stage overlay showing remaining `3..2..1` seconds while `studioState === 'countdown'` |
+| `RecorderStudio.tsx` | `countdown-overlay` | Translucent stage overlay showing remaining `3, 2, 1` seconds while `studioState === 'countdown'` |
 | `RecorderStudio.tsx` | `countdown-cancel-btn` | Cancel button inside `countdown-overlay` resetting back to `'idle'` |
-| `RecorderStudio.tsx` | `region-selector-stage` | Clean 3×3 rule-of-thirds interactive drag canvas when `sourceType === 'region'` |
+| `RecorderStudio.tsx` | `region-selector-stage` | Clean 3×3 rule-of-thirds interactive drag canvas (over live prepared preview when present) when `sourceType === 'region'` |
 | `RecorderStudio.tsx` | `region-selection-box` | Highlighted selected rectangular crop box inside `region-selector-stage` |
 | `RecorderStudio.tsx` | `region-dimensions-badge` | Shows `<W>x<H> at (<X>, <Y>)` or area drag prompt |
 | `RecorderStudio.tsx` | `region-preset-center-btn` | 1-click preset selecting centered 75% (`Center 75%`) region |
@@ -510,6 +551,11 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
 | `RecorderStudio.tsx` | `new-recording-btn` | `"Record Again"` button resetting completed studio back to `'idle'` |
 | `RecorderStudio.tsx` | `view-all-clips-btn` | `"View in Recordings"` button shown when `onOpenRecordings` prop is provided |
 | `RecorderStudio.tsx` | `save-mp4-btn` | Direct MP4 `<a download>` link inside `post-record-actions` |
+| `RecorderStudio.tsx` | `recording-tray-bar` | Fixed bottom-right compact floating tray bar shown while `isMinimizedForRecording && (recording \| paused)` |
+| `RecorderStudio.tsx` | `tray-target-label` | Active capture target label inside `recording-tray-bar` |
+| `RecorderStudio.tsx` | `tray-pause-btn` | Pause / Resume control inside `recording-tray-bar` |
+| `RecorderStudio.tsx` | `tray-stop-btn` | Primary red `"Stop & Save MP4"` button inside `recording-tray-bar` restoring view and finalizing MP4 |
+| `RecorderStudio.tsx` | `tray-restore-btn` | `"Restore Studio"` button inside `recording-tray-bar` expanding full studio controls |
 | `RecordingsList.tsx` | `recordings-new-btn` | `"New Recording"` CTA in `RecordingsList` header when `clips.length > 0` |
 | `RecordingsList.tsx` | `recordings-save-active-btn` | Direct `"Save MP4"` download link in selected clip card header |
 | `ShortcutsPanel.tsx` | `shortcut-combo-${action}` | Displays bound `<kbd>` text for each of the 6 `ShortcutActionId` entries |
@@ -518,7 +564,7 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
 
 ### Public Function & Constant Exports
 
-- **C11 Public Functions (`native/src/core.h`, `native/src/wayland_portal.h` — 20 total)**:
+- **C11 Public Functions (`native/src/core.h`, `native/src/wayland_portal.h` — 23 total)**:
   - `sr_detect_display_from_inputs(xdg_session_type, wayland_display, x11_display, xdg_current_desktop, first_wayland_socket, first_x11_socket, logind_type, out_info) -> void`
   - `sr_bootstrap_gui_environment(bool allow_privilege_drop, SrDisplayInfo *out_info) -> void`
   - `sr_probe_audio_devices(SrAudioDevices *out_audio) -> void`
@@ -537,16 +583,21 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
   - `sr_normalize_region_rect(int x1, int y1, int x2, int y2, int max_w, int max_h) -> SrRegionRect`
   - `sr_parse_region_string(const char *spec, int max_w, int max_h, SrRegionRect *out_rect) -> bool`
   - `sr_check_wayland_gstreamer_ready(char *err_buf, size_t err_sz) -> bool`
+  - `sr_parse_xwininfo_output(const char *raw_output, SrWindowEntry *out_win) -> bool`
+  - `sr_format_source_ready_summary(SrDisplayProtocol protocol, SrCaptureSource source, bool ready, const char *detail, char *buf, size_t buf_size) -> void`
+  - `sr_format_tray_tooltip(bool is_recording, bool is_paused, SrCaptureSource source, int elapsed_seconds, char *buf, size_t buf_size) -> void`
   - `sr_wayland_portal_open_screencast(SrCaptureSource source, bool include_cursor, SrWaylandPortalStream *out_stream) -> bool`
   - `sr_wayland_portal_close_screencast(SrWaylandPortalStream *stream) -> void`
 - **TypeScript / ESM Exports (`src/`, `scripts/`)**:
   - `src/version.ts`: `FALLBACK_APP_VERSION`, `APP_VERSION`, `GITHUB_REPO`, `toReleaseTag(version?)`, `getGitHubReleaseUrl(version?)`
+  - `src/hooks/useDisplaySourceSession.ts`: `formatPreparedStreamLabel(sourceType, trackLabel, width?, height?) -> string`, `useDisplaySourceSession() -> UseDisplaySourceSessionReturn`
+  - `src/hooks/useRecordingTrayPip.ts`: `useRecordingTrayPip(opts: UseRecordingTrayPipOptions) -> UseRecordingTrayPipReturn`
   - `src/server/createApp.ts`: `createApiApp(): express.Express`
   - `src/server/mp4Converter.ts`: `convertBufferToMp4(inputBuffer: Buffer, options?: Mp4ConvertOptions): Promise<Mp4ConvertResult>`
   - `src/server/systemProbe.ts`: `SERVER_APP_VERSION`, `SERVER_RELEASE_TAG`, `probeLinuxEnvironment(envOverride?: DisplayEnvInput): SystemInfoPayload`
   - `scripts/build-deb.mjs`: `buildDebianPackage(): DebBuildArtifact`
   - `src/utils/displayServer.ts`: `detectDisplayServer(input: DisplayEnvInput): DisplayDetectionResult`, `parseOsRelease(osReleaseContent: string)`, `buildLinuxCapturePipelineSummary(opts: LinuxCaptureCommandOptions): string`
-  - `src/utils/recorderConfig.ts`: `normalizeRegionRect(x1, y1, x2, y2, boundsW, boundsH, minSize = 16): RegionRect | null`, `scaleRegionToSource(region, stageW, stageH, sourceW, sourceH): RegionRect`, `computePresetRegionRect(preset: RegionPreset, boundsW: number, boundsH: number): RegionRect | null`, `getRecorderWorkflowGuidance(params): RecorderWorkflowGuidance`, `buildDisplayMediaConstraints(options)`, `formatDuration(totalSeconds)`, `formatBytes(bytes)`, `createMp4Filename(sourceType, now?)`, `selectSupportedRecorderMimeType(isTypeSupported)`
+  - `src/utils/recorderConfig.ts`: `normalizeRegionRect(x1, y1, x2, y2, boundsW, boundsH, minSize = 16): RegionRect | null`, `scaleRegionToSource(region, stageW, stageH, sourceW, sourceH): RegionRect`, `computePresetRegionRect(preset: RegionPreset, boundsW: number, boundsH: number): RegionRect | null`, `getRecorderWorkflowGuidance(params: { state, sourceType, hasRegion, region?, countdownRemaining?, recordCombo?, sourceReady?, preparedLabel? }): RecorderWorkflowGuidance`, `buildDisplayMediaConstraints(options)`, `formatDuration(totalSeconds)`, `formatBytes(bytes)`, `createMp4Filename(sourceType, now?)`, `selectSupportedRecorderMimeType(isTypeSupported)`
   - `src/utils/shortcuts.ts`: `DEFAULT_SHORTCUTS`, `SHORTCUTS_STORAGE_KEY`, `normalizeKeyboardEvent(event)`, `shouldIgnoreShortcutEvent(event, targetTagName?, isContentEditable?)`, `matchShortcutAction(event, bindings, opts?)`, `updateShortcutBinding(bindings, action, newCombo)`, `parseStoredShortcuts(rawJson)`, `serializeShortcuts(bindings)`, `toElectronAccelerator(combo)`
   - `src/utils/audioMixer.ts`: `createRecordingStreamMixer(displayStream, micStream, enableSystemAudio): AudioMixerHandle`
   - `src/utils/demoStream.ts`: `createDemoCaptureStream(opts): DemoStreamHandle`
@@ -584,15 +635,18 @@ Relational and NoSQL databases and database schema migrations are **Not Applicab
    - `sr_build_wayland_ffmpeg_argv` passes `duration=first` on `amix` (when both system and mic audio are active) and appends `-shortest` whenever any audio input is present, guaranteeing `ffmpeg` terminates on video pipe EOF rather than blocking indefinitely on infinite Pulse audio inputs.
    - `on_gst_exited_nudge_ffmpeg` sends `SIGINT` to `ffmpeg` `450ms` after GStreamer exits if still finalizing, backed by the `800ms x 5` (`4.0s`) watchdog (`SIGTERM` -> `SIGKILL` -> cleanup).
 
-### X11 Window Scanning, Hotkeys & Interactive Region Selection
+### X11 Window Scanning, Hotkeys, Upfront Source & Tray Architecture (`main.c`, `core.c`)
 
-- **Window Scanning (`sr_list_x11_windows`)**: Reads `_NET_CLIENT_LIST`, skips unmapped windows or windows smaller than `80x60`, skips empty titles or titles prefixed `"ScreenRec"`, extracts UTF-8 `_NET_WM_NAME` (fallback `XFetchName`) and `WM_CLASS`, maps `(0,0)` to root coordinates clamped `>= 0`, truncates size to even pixels, and flags `is_browser` on Chrome/Chromium/Firefox/Brave/Edge matches. When the X11 combo list is empty on Start, falls back to `xwininfo 2>/dev/null`.
+- **Window Scanning (`sr_list_x11_windows`, `sr_parse_xwininfo_output`)**: Reads `_NET_CLIENT_LIST`, skips unmapped windows or windows smaller than `80x60`, skips empty titles or titles prefixed `"ScreenRec"`, extracts UTF-8 `_NET_WM_NAME` (fallback `XFetchName`) and `WM_CLASS`, maps `(0,0)` to root coordinates clamped `>= 0`, truncates size to even pixels, and flags `is_browser` on Chrome/Chromium/Firefox/Brave/Edge matches. Upfront selection or combo fallback runs `xwininfo` and parses window ID, title, origin, and even dimensions (`>= 16x16`) via `sr_parse_xwininfo_output`.
+- **Upfront Card 1 Acquisition & Minimize/Restore Flow (`main.c`)**: Clicking any Card 1 target invokes `on_source_radio_toggled` / `on_source_radio_clicked`, invalidates superseded cached sources (`invalidate_cached_sources`, closing `active_portal` on target change), and calls `schedule_upfront_source_acquire` -> `acquire_capture_source_upfront`. Headless `--gui-self-test` execution sets `in_self_test` and `suppress_auto_picker` so programmatic radio/combo changes never launch blocking dialogs or portals. On Start Recording (`start_or_stop_recording`), `launch_recording_pipeline` reuses the cached Wayland `active_portal` stream or X11 monitor/window/region selection without re-prompting, then calls `minimize_main_window_for_recording` (`gtk_window_iconify`) and updates all 3 tray layers via `sync_tray_state`: (1) X11 `GtkStatusIcon` with Cairo-rendered state badge and context menu (`Stop & Save MP4`, `Pause Recording`, `Restore ScreenRec Window`), (2) session D-Bus `org.kde.StatusNotifierItem` (`org.kde.StatusNotifierItem-<pid>-1`) + `com.canonical.dbusmenu` (`GetLayout`, `Event`, `LayoutUpdated`, `NewStatus`, `NewIcon`, `NewToolTip`) communicating with `org.kde.StatusNotifierWatcher`, and (3) compact floating `#sr-tray-bar` window (`tray_bar_window`). Clicking tray Stop or Restore triggers `restore_main_window` (`gtk_window_deiconify` + `gtk_window_present`) cleanly.
 - **Global Hotkeys (`register_x11_global_hotkeys`)**: Grabs `toggle_record` and `toggle_pause` across all 4 Lock/NumLock combinations (`0`, `LockMask`, `Mod2Mask`, `LockMask | Mod2Mask`) with a non-fatal `ignore_x11_grab_error` handler.
 - **Cairo Region Selector (`open_region_selection_overlay`)**: Captures root window snapshot on non-composited displays (`use_snapshot = !gdk_screen_is_composited`), scales pointer events by `GdkMonitor` scale factor, normalizes drag orientation via `sr_normalize_region_rect` (clamped `[0, max_w] x [0, max_h]`, min `16x16`, even width/height), draws translucent dim overlay with `CAIRO_OPERATOR_CLEAR` cutout + live coordinate HUD, and cancels on `Escape` or Right-Click.
 
-### Web Capture, Region Math & FFmpeg Cropping Workflows
+### Web Capture, Upfront Session Hook & Document PiP Tray (`useDisplaySourceSession.ts`, `useRecordingTrayPip.ts`, `RecorderStudio.tsx`)
 
-1. **Web DisplayMedia & Audio Mixing (`recorderConfig.ts`, `audioMixer.ts`)**:
+1. **Upfront `getDisplayMedia` Acquisition & Tray Minimization (`useDisplaySourceSession.ts`, `useRecordingTrayPip.ts`, `recorderConfig.ts`, `audioMixer.ts`)**:
+   - Selecting any source in Web Studio Card 1 invokes `handleSelectSourceAndPrompt` -> `useDisplaySourceSession.acquireSource`, invoking `window.screenRecDesktop?.setCapturePrefs` (if present) and `navigator.mediaDevices.getDisplayMedia` upfront while using an incrementing `requestSeqRef` sequence counter to stop and discard superseded streams on rapid clicks or unmounts. `consumePreparedStream` transfers track ownership cleanly to `MediaRecorder` on `Start Recording` with zero second browser share prompt, and attaches live preview behind `region-selector-stage`.
+   - When active capture starts, `RecorderStudio` collapses into `minimized-studio-notice` + fixed floating `recording-tray-bar` (`tray-target-label`, `tray-pause-btn`, `tray-stop-btn`, `tray-restore-btn`) and optionally opens a `360x118` Document Picture-in-Picture mini-tray window via `useRecordingTrayPip` (`window.documentPictureInPicture.requestWindow`).
    - `buildDisplayMediaConstraints` maps `'region'` to `displaySurface: 'monitor'`, toggles `cursor: 'always' | 'never'`, disables DSP flags (`echoCancellation: false`, `noiseSuppression: false`, `autoGainControl: false`) for system audio, and sets `selfBrowserSurface` (`'include'` for `'browser'`, `'exclude'` otherwise).
    - `createRecordingStreamMixer` skips instantiating `AudioContext` when no audio tracks are present; otherwise routes each audio track through its own `GainNode` (`1.0`) into both `MediaStreamAudioDestinationNode` and an `AnalyserNode` (`fftSize = 256`) computing `Math.min(100, Math.round(rms * 280))`.
    - `MediaRecorder` prefers MP4 (`avc1.42E01E,mp4a.40.2` -> `avc1,mp4a.40.2` -> `video/mp4`) then WebM (`vp9,opus` -> `vp8,opus` -> `video/webm`), sampling every `250 ms`.
@@ -632,7 +686,9 @@ The runtime applications make zero outbound cloud API, analytics, telemetry, lic
 
 | Integration / Target | Protocol / Mechanism | Purpose & Contract | Timeout / Fallback Behavior |
 |---|---|---|---|
-| `org.freedesktop.portal.Desktop` (`/org/freedesktop/portal/desktop`) | GIO Session `GDBusConnection` (`ScreenCast`, `Request`, `Session`) | Wayland screen/window consent picker and PipeWire FD acquisition | `10s`/`15s` D-Bus call timeout; `15s` Create/Select & `90s` Start signal timeouts; `2s` `Session.Close` rollback |
+| `org.freedesktop.portal.Desktop` (`/org/freedesktop/portal/desktop`) | GIO Session `GDBusConnection` (`ScreenCast`, `Request`, `Session`) | Wayland screen/window consent picker upfront on Card 1 click and PipeWire FD acquisition | `10s`/`15s` D-Bus call timeout; `15s` Create/Select & `90s` Start signal timeouts; `2s` `Session.Close` rollback |
+| `org.kde.StatusNotifierWatcher` (`org.kde.StatusNotifierItem`, `com.canonical.dbusmenu`) | GIO Session `GDBusConnection` | Wayland/X11 system tray indicator registration, Cairo icon pixmap export, and tray context menu actions | Silently falls back to GTK X11 `GtkStatusIcon` and compact floating `#sr-tray-bar` window if no watcher or session bus exists |
+| `window.documentPictureInPicture` (`requestWindow`) | Browser Document PiP API | Optional floating `360x118` mini-tray window (`Pause`, `Stop & Save MP4`, `Restore Studio`) during web recording | Gracefully falls back to in-page `recording-tray-bar` when unsupported or denied |
 | PipeWire & PulseAudio (`pipewiresrc`, `pactl`, `pacat`) | Unix FD stream & CLI IPC | Video frames (`fd=<pw_fd> path=<node_id>`), sink/mic enumeration, `.monitor` keepalive | Gracefully degrades to silent video or `"No Microphone Detected"` if missing |
 | X.Org / XWayland (`libX11`, `xwininfo`) | Xlib C calls & subprocess | `_NET_CLIENT_LIST` window scan, `XGrabKey` global `F9`/`F10`, X11 window picker fallback | `ignore_x11_grab_error` handler; `xwininfo` fallback if list empty |
 | `systemd` / `elogind` (`systemctl --user`, `loginctl`) | Subprocess `stdout` parse | Display session discovery when GUI launch omits env vars | Optional fallback; `2500ms` timeout in Node `safeExec` |
@@ -665,9 +721,9 @@ The runtime applications make zero outbound cloud API, analytics, telemetry, lic
 | `SCREENREC_TEST_REGION` | `native/src/main.c` | String (`"x,y,w,h"` or `"WxH+X+Y"`) | No | Unset | Fallback region specification for `--gui-self-test` when `--test-region` is omitted |
 | `XDG_CONFIG_HOME` / `TMPDIR` | GLib (`g_get_user_config_dir`, `g_get_tmp_dir`) | Directory path | No | `~/.config`, `/tmp` | Storage roots for `screenrec/shortcuts.conf` and `screenrec-active-<pid>.mp4` |
 | `CC` / `PKG_CFG` | `native/Makefile` | Command string | No | `gcc` / `pkg-config` | Overridable C compiler and pkg-config tool in `make -C native` |
-| `SCREENREC_VERSION` | `native/Makefile`, `native/src/core.h` | C string macro | No | `"2.3.1"` (via `package.json`) | Embedded native app version reported by `--version`, `--probe-json`, HeaderBar |
+| `SCREENREC_VERSION` | `native/Makefile`, `native/src/core.h` | C string macro | No | `"2.4.1"` (via `package.json`) | Embedded native app version reported by `--version`, `--probe-json`, HeaderBar |
 | `HAVE_X11` | `native/Makefile`, `native/src/core.c` | C preprocessor define | Yes (in build) | Defined (`-DHAVE_X11`) | Enables X11 `_NET_CLIENT_LIST` window scanning in `core.c` |
-| `__APP_VERSION__` | `vite.config.ts`, `src/version.ts` | Compile-time JSON string | Yes (in Vite build) | `package.json` `version` (runtime fallback `'2.3.1'`) | Synchronized web UI version in `TopBar` badge and `App` footer |
+| `__APP_VERSION__` | `vite.config.ts`, `src/version.ts` | Compile-time JSON string | Yes (in Vite build) | `package.json` `version` (runtime fallback `'2.4.1'`) | Synchronized web UI version in `TopBar` badge and `App` footer |
 | `--version` / `-v`, `--probe-json`, `--gui-self-test`, `--test-region` | `native/src/main.c` CLI | CLI flags | No | Normal GUI launch | Native CLI inspection and headless self-test modes |
 | `toggle_record`, `toggle_pause`, `toggle_sys_audio`, `toggle_mic`, `toggle_cursor` | `~/.config/screenrec/shortcuts.conf` | GTK accelerator string | No | `F9`, `F10`, `<Alt>s`, `<Alt>m`, `<Alt>c` | Persistent native keyboard shortcut bindings |
 | `screenrec.shortcuts.v1` | `window.localStorage` (`src/utils/shortcuts.ts`) | JSON object | No | `F9`, `F10`, `Shift+F9`, `Alt+S`, `Alt+M`, `Alt+C` | Persistent browser UI keyboard shortcut bindings |
@@ -680,7 +736,7 @@ The runtime applications make zero outbound cloud API, analytics, telemetry, lic
 
 - **Signal & Descriptor Safety**: `signal(SIGPIPE, SIG_IGN)` prevents write errors on `ffmpeg_stdin_fd` from crashing the UI. `O_NONBLOCK` `g_unix_fd_add` watchers continuously drain `gst_stderr_fd` and `ff_stderr_fd` (4096-byte buffer, last non-empty line stored in `last_capture_error`), avoiding pipe deadlock while recording.
 - **Preflight & Rollback**: `sr_check_wayland_gstreamer_ready` verifies `gst-launch-1.0` and all 4 GStreamer elements (`pipewiresrc`, `videorate`, `videoconvert`, `matroskamux`) up front and displays an exact `sudo apt install` remediation hint in `status_label` if missing. Portal step failures automatically invoke `close_portal_session_sync`.
-- **Finalize Watchdog Circuit Breaker & Safe Save Recovery (`main.c:629,1063`)**: Escalates every `800ms`: Tick 1 (`0.8s`) closes Portal session, `SIGTERM` GStreamer, `SIGINT` FFmpeg; Tick 3 (`2.4s`) `SIGKILL` GStreamer, `SIGTERM` FFmpeg; Tick 5 (`4.0s`) `SIGKILL` + `waitpid(pid, NULL, WNOHANG)`, closes pipes, stops `pacat`, resets `APP_STATE_IDLE`, and salvages `/tmp/screenrec-active-<pid>.mp4` if `st_size >= 64` bytes (otherwise displays error/timeout status). If the user cancels `GtkFileChooserNative`, the validated temp MP4 remains preserved (`has_unsaved_recording = true`) for `Save MP4 As...` or explicit `Discard`.
+- **Finalize Watchdog Circuit Breaker & Safe Save Recovery (`main.c`)**: Escalates every `800ms`: Tick 1 (`0.8s`) closes Portal session, `SIGTERM` GStreamer, `SIGINT` FFmpeg; Tick 3 (`2.4s`) `SIGKILL` GStreamer, `SIGTERM` FFmpeg; Tick 5 (`4.0s`) `SIGKILL` + `waitpid(pid, NULL, WNOHANG)`, closes pipes, stops `pacat`, resets `APP_STATE_IDLE`, restores the window if minimized, and salvages `/tmp/screenrec-active-<pid>.mp4` if `st_size >= 64` bytes (otherwise displays error/timeout status). If the user cancels `GtkFileChooserNative`, the validated temp MP4 remains preserved (`has_unsaved_recording = true`) for `Save MP4 As` or explicit `Discard`.
 - **Cross-Device Save & Diagnostic Telemetry**: `prompt_save_mp4_dialog` falls back from `rename()` to 64 KB chunked `copy_file_bytes()` + `unlink()` across mountpoints (`/tmp` tmpfs to `/home`). Startup GTK failure logs display/protocol env context to `stderr`; `--probe-json` emits machine-readable JSON diagnostics.
 
 ### Companion Node.js Server & React UI Resilience
@@ -713,31 +769,36 @@ npm run build
 # 4. Build Debian multi-distro .deb package (outputs to dist-deb/screenrec_<ver>_amd64.deb)
 npm run build:deb
 
-# 5. Execute all 46 TypeScript/Node unit, HTTP/FFmpeg integration, UI SSR, workflow, and .deb E2E tests
+# 5. Execute all 53 TypeScript/Node unit, HTTP/FFmpeg integration, UI SSR, workflow, and .deb E2E tests
 npm test
 ```
 
 ### Automated Test Architecture & Suite Inventory
 
-1. **Native C11 Unit Test Binary (`native/tests/test_native_core.c` — 6 test functions via `<assert.h>`)**:
+1. **Native C11 Unit Test Binary (`native/tests/test_native_core.c` — 7 test functions via `<assert.h>`)**:
    - `test_display_detection`: 7 synthetic scenarios verifying Wayland+XWayland priority, empty-env socket detection, explicit `XDG_SESSION_TYPE=x11` non-override rule on Wayland hosts, X11 sockets, `logind` fallbacks, and headless/`NULL` safety.
    - `test_region_normalization_and_parsing`: Drag orientation normalization, odd-to-even clamping, negative/screen-edge clamping, `16x16` min size, `"x,y,w,h"` & `"WxH+X+Y"` (including `240x180+0+0` & `10,10,16,16`) parsing, and zero/sub-16 invalid spec rejection.
    - `test_ffmpeg_argv_builders`: Validates X11 `x11grab` and Wayland `pipe:0` argv arrays across audio mixes, cursor flags, crop filters, `-shortest` placement, and `NULL` handling.
    - `test_audio_probing_and_fallbacks`: Isolated temp `PATH` and `XDG_RUNTIME_DIR` sandboxes with mocked `pactl` / sockets validating `.monitor` exclusion from mic lists and empty fallbacks.
    - `test_wayland_gstreamer_preflight`: Mock `PATH` scripts checking missing `gst-launch-1.0`, missing plugins (`pipewiresrc`, `matroskamux`), and real host readiness.
    - `test_shortcuts_and_formatting`: Validates `sr_format_duration` (boundary seconds + NULL/0 safety), `sr_format_bytes` (`B`/`KB`/`MB`/`GB` + small/NULL buffer safety), `sr_capture_source_label` (all 4 enum values + out-of-range fallback), all 4 `sr_make_default_mp4_filename` prefixes (`screen`, `window`, `tab`, `region`), `shortcuts.conf` round-trip persistence, and case-insensitive duplicate/empty key rejection.
-2. **Native Headless GUI & X11grab Self-Test (`native/src/main.c --gui-self-test`, run under `Xvfb :96` and `:97`)**:
+   - `test_upfront_source_and_tray_helpers`: Validates `sr_parse_xwininfo_output` geometry parsing and even clamping, `sr_format_source_ready_summary` across X11/Wayland/pending states, and `sr_format_tray_tooltip` across ready, recording, and paused states.
+2. **Wayland Portal, SNI Watcher & X11 Window Probe Harness (`native/tests/test_wayland_portal.c`)**:
+   - Compiled and run under isolated `dbus-daemon --session` and `Xvfb` inside `tests/native-workflow.test.ts`, testing upfront `ScreenCast` open (`SR_SOURCE_SCREEN`, `WINDOW`, `BROWSER`, `REGION`), stream reuse, `/proc/self/fd` pipe inode closure without multithreaded FD-reuse races, `Start` cancel rollback (`Session.Close`), invalid D-Bus error reporting, live X11 `_NET_CLIENT_LIST` + `xwininfo` parsing, and `StatusNotifierWatcher` `RegisterStatusNotifierItem` discovery during `--gui-self-test`.
+3. **Native Headless GUI & X11grab Self-Test (`native/src/main.c --gui-self-test`, run under `Xvfb :96`, `:97`, and `:98`)**:
    - Verifies `>= 660x560` default window size, resizability, and visibility, mapped state, and `>= 24x24` allocation for all 4 header window control buttons (`Minimize`, `Restore`, `Maximize`, `Close`), plus programmatic maximize/restore/minimize cycling.
-   - Verifies compact display header (`"Display: ..."` without `"Backend:"`), `GtkRevealer` toggle, initial 3-step `workflow_step_label`, idle `btn_pause`/`mic_combo` hidden states, Wayland vs X11 window picker UI hints, dynamic `Select Area` labels & Reset, `3s` countdown tick & cancel (`APP_STATE_COUNTDOWN`), pause/resume/finalize & unsaved MP4 recovery (`Save MP4 As...` / `Discard`), and conditional `chk_mic_audio` toggle showing/hiding `mic_combo`.
+   - Verifies compact display header (`"Display: "` without `"Backend:"`), `GtkRevealer` toggle, initial 3-step `workflow_step_label`, idle `btn_pause`/`mic_combo` hidden states, Wayland vs X11 window picker UI hints, dynamic `Select Area` labels & Reset, `3s` countdown tick & cancel (`APP_STATE_COUNTDOWN`), pause/resume/finalize & unsaved MP4 recovery (`Save MP4 As` / `Discard`), conditional `chk_mic_audio` toggle showing/hiding `mic_combo`, and Step 4e verification of GTK widget names (`sr-*`), Card 1 `source_status_box`, Wayland portal cache, and minimize/tray/restore transitions without human modal blocking (`in_self_test` / `suppress_auto_picker`).
    - Spawns dummy `sleep 30` child and drives 5 ticks of `on_finalize_watchdog_tick` to verify circuit-breaker reap and `APP_STATE_IDLE` reset.
    - Exercises all 4 target radios, captures GTK `GdkWindow` PNG (`verify_pixbuf_non_black` asserts bright pixel variety), injects 4 synthetic `RegionOverlayCtx` pointer/key event scenarios (tiny `<16x16` rejection hint, reversed drag normalization, `Escape` cancel, right-click cancel), and records + inspects 2 live `x11grab` MP4 files (full `640x480` + region).
-3. **Node Test Suite (`npm test` -> `npx --yes tsx --test src/utils/*.test.ts tests/*.test.ts` — 46 passing tests total across 7 files)**:
+4. **Node Test Suite (`npm test` -> `npx --yes tsx --test src/utils/*.test.ts tests/*.test.ts` — 53 passing tests total across 9 files)**:
    - `src/utils/displayServer.test.ts` (9 tests): Wayland/X11/headless classification priority, `/etc/os-release` parsing, and capture pipeline string builders.
-   - `src/utils/recorderConfig.test.ts` (8 tests): `getDisplayMedia` constraints, formatters, MP4/WebM MIME priority, region normalization, source coordinate scaling, `computePresetRegionRect` (`center`/`full` even bounds & edge thresholds), and `getRecorderWorkflowGuidance` across all 7 states and 4 sources.
+   - `src/utils/recorderConfig.test.ts` (8 tests): `getDisplayMedia` constraints, formatters, MP4/WebM MIME priority, region normalization, source coordinate scaling, `computePresetRegionRect` (`center`/`full` even bounds & edge thresholds), and `getRecorderWorkflowGuidance` across all 7 states, 4 sources, and `sourceReady` hints.
    - `src/utils/shortcuts.test.ts` (5 tests): Key normalization, form-input suppression vs F1–F12 exemption, conflict rejection, JSON recovery, and Electron accelerator formatting.
    - `tests/server-and-mp4.test.ts` (7 tests): Host probe, `/api/health` & `/api/system-info` simulations, WebM+Opus -> H.264/AAC MP4, odd-dimension silent clip rounding, 4 rectangular crop & out-of-bounds cases, invalid payload/crop `400` rejections, and direct `convertBufferToMp4` validation.
-   - `tests/web-ui.test.ts` (5 tests): React `renderToStaticMarkup` checks across all components (`App`, `RecorderStudio`, `RecordingsList`, `TopBar`, `ShortcutsPanel`, `DebianReleasePanel`), `dist/` bundle verification covering all 34 `data-testid` contract selectors, and full E2E reversed-drag -> `normalizeRegionRect` -> `scaleRegionToSource` -> `POST /api/convert-mp4` exact `320x240` H.264 MP4 output.
-   - `tests/workflow-e2e.test.ts` (5 tests): Verifies compact environment strip hides backend/socket jargon until expanded across all 4 display scenarios; progressive disclosure, 3-step stepper, `Instant (0s)` default, and custom shortcut propagation; `RecordingsList` empty-to-populated handoff; Q1-Q4 debug label removal + uncropped-area guard presence in `RecorderStudio.tsx` & `dist/`; and full E2E 1-click `Center 75%` / `Full Frame` preset FFmpeg H.264/AAC cropped MP4 generation.
+   - `tests/native-workflow.test.ts` (2 tests): Compiles and runs `test_wayland_portal.c` in isolated D-Bus sessions and Xvfb, verifying upfront portal open/reuse/close/cancel, no-D-Bus handling, real X11 `xwininfo` probe, `StatusNotifierItem` watcher registration, non-blocking `--gui-self-test`, and zero new external shared library dependencies.
+   - `tests/web-ui.test.ts` (5 tests): React `renderToStaticMarkup` checks across all components (`App`, `RecorderStudio`, `RecordingsList`, `TopBar`, `ShortcutsPanel`, `DebianReleasePanel`), `dist/` bundle verification covering all 44 `data-testid` contract selectors, and full E2E reversed-drag -> `normalizeRegionRect` -> `scaleRegionToSource` -> `POST /api/convert-mp4` exact `320x240` H.264 MP4 output.
+   - `tests/web-workflow-runtime.test.ts` (4 tests): Interactive DOM tests (custom minimal React test harness) verifying `useDisplaySourceSession` upfront acquisition and track cleanup, `useRecordingTrayPip` Document PiP mini-tray controls, `RecorderStudio` Card 1 upfront `getDisplayMedia` + zero second prompt + minimized `recording-tray-bar` + Pause/Resume/Restore + Stop & Save MP4, `3s` countdown cancel, permission error fallback, and `App` `global-recording-banner` restore.
+   - `tests/workflow-e2e.test.ts` (6 tests): Verifies compact environment strip hides backend/socket jargon until expanded across all 4 display scenarios; progressive disclosure, 3-step stepper, `Instant (0s)` default, and custom shortcut propagation; `RecordingsList` empty-to-populated handoff; Q1-Q4 debug label removal + uncropped-area guard presence in `RecorderStudio.tsx` & `dist/`; full E2E 1-click `Center 75%` / `Full Frame` preset FFmpeg H.264/AAC cropped MP4 generation; and upfront `getDisplayMedia` source session formatting, reuse, track cleanup, and minimized tray workflow contracts.
    - `tests/debian-package.test.ts` (7 tests): Native C tests + `sr_format_bytes`/`sr_capture_source_label` `core.h` contract + `0755` binary mode audit, POSIX macro audit (`_DEFAULT_SOURCE`, `_POSIX_C_SOURCE 200809L`, zero `_GNU_SOURCE`), HTTP `.deb` download & extraction verification (ELF 64-bit, `ldd`, `objdump -T` confirming `GLIBC <= 2.36`, zero `|` alternates or `libgtk-3-0t64`, MD5 sums, `postinst`, `--version`, Wayland `.lock` socket ignore, empty-runtime `--probe-json`, `--gui-self-test` + `--test-region` / `SCREENREC_TEST_REGION` with custom PNG IDAT inflater & Paeth unfilter), 4-target Xvfb `x11grab` MP4 capture (`screen`, `window`, `browser`, `region`), Wayland `I420`/`matroskamux` pipe regression (asserting `BGRx` fails + live infinite `lavfi` dual-sine `amix duration=first -shortest` terminates `< 6000ms`), CI workflow checks, and 4-way version synchronization audit.
 
 ### CI/CD Workflows, Orchestration & Workspace Automation
@@ -745,7 +806,7 @@ npm test
 - **`.github/workflows/ci.yml` (`CI Test Suite`)**: Runs on `push` and `pull_request` for `main` and `master` on `ubuntu-22.04`; installs native C11/GTK3/X11/GStreamer/FFmpeg/Xvfb packages, Node.js 22 (`npm ci`), and runs `make -C native clean && make -C native test`, `npm run lint`, `npm run build`, `npm run build:deb` + `dpkg-deb` inspect, and `npm test`.
 - **`.github/workflows/release.yml` (`Build & Publish Native GTK3 Debian (.deb) Release`)**: Uses `concurrency: { group: release-deb, cancel-in-progress: false }` and `permissions: contents: write` on `ubuntu-22.04` for `push` (`main`, `master`, tags `v*.*.*`) and `workflow_dispatch(release_tag)`. Enforces `package.json` `version === native/src/core.h` `SCREENREC_VERSION` and `TAG_NAME === v${PKG_VER}`, executes full native + JS + `.deb` verification suites, generates `SHA256SUMS.txt`, uploads workflow artifacts (`screenrec-debian-amd64-deb`), and publishes/updates GitHub Release `ScreenRec v<ver>` via `softprops/action-gh-release@v2` (`GITHUB_TOKEN`).
 - **`GEMINI.md` Project Rule**: Workspace-local release discipline instructing agents completing code/project changes in `/home/dastoor/Projects/ScreenRec` to sync versions across `package.json`, `package-lock.json`, `src/version.ts`, `native/src/core.h`, and `README.md`, pass all native and npm verification checks, commit to `main`, push tag `v<ver>`, and verify GitHub Release `v<ver>`.
-- **Syncpoint & Archived Orchestration Artifacts (`SYNCPOINT.md`, `.syncpoint/`)**: `SYNCPOINT.md` + `.syncpoint/runtime-snapshot.txt` capture EOD repository/Linux runtime continuity across cold boots (via global `/make-syncpoint` skill), while `.syncpoint/artifacts/orchestrate.py` archives the `run_workflow` multi-agent pipeline (tiered `pro`/`flash`/`flash_lite` routing, SHA-256 locked-test enforcement, `tempfile` workspace checkpoints, single stall escalation, and 4/8 retry caps).
+- **Syncpoint & Archived Orchestration Artifacts (`SYNCPOINT.md`, `.syncpoint/`)**: `SYNCPOINT.md`, `syncpoint-20261204_0058.md`, `.syncpoint/runtime-snapshot.txt`, and `.syncpoint/history/SYNCPOINT-20261204-005828.md` persist EOD continuity across cold boots (via global `/make-syncpoint` skill), while `.syncpoint/artifacts/orchestrate.py` and `.syncpoint/artifacts/orchestrate_v240.py` archive the `run_workflow` multi-agent pipelines (tiered `pro`/`flash`/`flash_lite` routing, SHA-256 locked-test enforcement, `tempfile` workspace checkpoints, single stall escalation, and 4/8 retry caps).
 
 ---
 
@@ -756,13 +817,14 @@ npm test
 | Location | Limit / Constant | Exact Value |
 |---|---|---|
 | `native/src/core.h`, `core.c` | `SrAudioDevices.mic_sources`, `monitor_sources` array capacity | `16` entries (192 chars each) |
-| `native/src/main.c` | `ScreenRecApp.windows` / `filtered_indices` capacity | `64` X11 windows |
+| `native/src/main.c` | `ScreenRecApp.windows` / `filtered_indices` & `x11_monitors` capacity | `64` X11 windows; `16` X11 monitors |
 | `native/src/core.c` | `_NET_CLIENT_LIST` max property length | `1024` longs (`XA_WINDOW`) |
-| `native/src/core.c`, `main.c` | Minimum trackable X11 window / interactive region size | `80x60` px windows; `16x16` px interactive drag region (`>= 2x2` even FFmpeg output) |
+| `native/src/core.c`, `main.c` | Minimum trackable X11 window / interactive region size | `80x60` px windows; `16x16` px interactive drag / `xwininfo` window bounds (`>= 2x2` even FFmpeg output) |
 | `native/src/main.c`, `src/components/RecorderStudio.tsx` | Pre-record countdown timer options | `0` seconds (`Instant`) default, or `3` seconds |
 | `native/src/wayland_portal.c` | Portal D-Bus call / response wait timeouts | `10s`/`15s` D-Bus calls; `15s` Create/Select signal; `90s` Start UI wait; `2s` `Session.Close` |
 | `native/src/main.c` | Wayland finalize nudge & watchdog breaker | `450ms` post-GStreamer nudge; `5 x 800ms = 4.0s` watchdog |
 | `native/src/main.c` | Minimum valid native MP4 file size for Save prompt | `64` bytes (`st.st_size >= 64`) |
+| `src/hooks/useRecordingTrayPip.ts` | Document Picture-in-Picture mini-tray window size | `360x118` px (`width: 360, height: 118`) |
 | `src/server/createApp.ts` | `POST /api/convert-mp4` body upload limit & minimum bytes | `250mb` max; `32` bytes minimum |
 | `src/server/mp4Converter.ts` | FFmpeg error `stderr` tail slice | Last `400` characters |
 | `src/server/systemProbe.ts` | `safeExec` per-command execution timeout | `2500` ms |
@@ -773,7 +835,7 @@ npm test
 
 ### Verified Quirk Behaviors & Technical Debt
 
-1. **Documentation Binary Size Skew (`README.md` vs `native/bin/screenrec`)**: `README.md` line 7 states `"~72 KB"`, whereas the compiled stripped x86-64 ELF binary `native/bin/screenrec` is `120,976` bytes (`~118.1 KB`).
+1. **Documentation Binary Size Skew (`README.md` vs `native/bin/screenrec`)**: `README.md` line 7 states `"~72 KB"`, whereas the compiled stripped x86-64 ELF binary `native/bin/screenrec` is `162,008` bytes (`~158.2 KB`).
 2. **Double Startup Probe & Per-Request Sync Blocking (`server.ts`, `systemProbe.ts`, `createApp.ts`)**: `server.ts` calls `probeLinuxEnvironment()` twice on boot (once inside `createApiApp()` and once for logging). Every `GET /api/system-info` call—even with `?simulate=wayland|x11`—synchronously executes 4 to 6 `execFileSync` subprocesses on the Node event loop, and cache misses on `/api/package/deb*` run synchronous `gcc` and `dpkg-deb` calls.
 3. **`process.cwd()`-Relative Watch Paths (`src/server/createApp.ts`)**: `ensureDebArtifact()` evaluates `watchFiles` relative to `process.cwd()` rather than repository `__dirname`, causing stale cache mtimes if `server.ts` is launched from outside the repository root.
 4. **Production SPA Catch-All Shadows Unknown API Routes (`server.ts`)**: Under `NODE_ENV=production`, `app.use((_req, res) => res.sendFile(index.html))` matches unknown `/api/*` paths with `200 OK` HTML instead of `404` JSON.
