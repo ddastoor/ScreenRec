@@ -121,6 +121,7 @@ jobs:
 
             **Highlights:**
             - Natively compiled **C11 + GTK3 ELF binary** (`/usr/bin/screenrec`) — no Electron or localhost browser wrapper
+            - Upfront **Card 1 Capture Target** screen/window/area selection (zero duplicate prompt on `Start Recording`), auto-minimize on start, and **System Tray** (`GtkStatusIcon` / `StatusNotifierItem` / floating tray bar) + **Restore Window** stop controls for both **X11** and **Wayland**
             - Fixed Wayland **"Encoding MP4..."** hang on stop (`-shortest` + `amix duration=first`, steady `videorate` EOS flush, silent PipeWire sink keepalive, non-blocking `stderr` reader, and 4s finalize watchdog)
             - Added explicit **Minimize**, **Restore**, **Maximize**, and **Close** window header bar controls
             - Automatic **Wayland** (`xdg-desktop-portal` + PipeWire via GStreamer `I420`/`matroskamux`) and **X11** (`x11grab`) detection on GUI startup

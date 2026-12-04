@@ -7,6 +7,7 @@
 #include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <assert.h>
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <gio/gio.h>
@@ -15,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 static GMainLoop *g_server_loop = NULL;
@@ -400,6 +402,25 @@ static int run_mock_sni_watcher(const char *log_path) {
     return 0;
 }
 
+static int count_open_fds_for_inode(dev_t dev, ino_t ino) {
+    DIR *dir = opendir("/proc/self/fd");
+    if (!dir) return -1;
+    int dir_fd = dirfd(dir);
+    int matches = 0;
+    struct dirent *de;
+    while ((de = readdir(dir)) != NULL) {
+        if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+        int fd = atoi(de->d_name);
+        if (fd == dir_fd) continue;
+        struct stat st;
+        if (fstat(fd, &st) == 0 && st.st_dev == dev && st.st_ino == ino) {
+            matches++;
+        }
+    }
+    closedir(dir);
+    return matches;
+}
+
 static int run_portal_tests(void) {
     SrWaylandPortalStream s1;
     assert(sr_wayland_portal_open_screencast(SR_SOURCE_SCREEN, true, &s1) == true);
@@ -414,10 +435,23 @@ static int run_portal_tests(void) {
     ssize_t nr = read(s1.pipewire_fd, pw, 2);
     assert(nr == 2 && strcmp(pw, "PW") == 0);
 
+    struct stat pw_stat;
+    assert(fstat(s1.pipewire_fd, &pw_stat) == 0);
+    int pre_matches = count_open_fds_for_inode(pw_stat.st_dev, pw_stat.st_ino);
+    assert(pre_matches == 1);
+
     int saved_fd = s1.pipewire_fd;
     sr_wayland_portal_close_screencast(&s1);
     assert(s1.pipewire_fd == -1);
-    assert(fcntl(saved_fd, F_GETFD) == -1 && errno == EBADF);
+    int post_matches = count_open_fds_for_inode(pw_stat.st_dev, pw_stat.st_ino);
+    if (post_matches >= 0) {
+        assert(post_matches == 0);
+    } else {
+        struct stat after_stat;
+        assert(fstat(saved_fd, &after_stat) == -1 ||
+               after_stat.st_dev != pw_stat.st_dev ||
+               after_stat.st_ino != pw_stat.st_ino);
+    }
     assert(s1.node_id == 0);
     assert(s1.stream_width == 0);
     assert(s1.stream_height == 0);
